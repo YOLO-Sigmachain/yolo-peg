@@ -1,0 +1,155 @@
+vault_v0 tree: 1166 bytes; pool_v0 tree: 1273 bytes
+
+== Vault: lock ==
+PASS | accept | lock 10,044 YOLO (the most allowed in year one: half the cap)      | cost    228 | true 
+PASS | accept | lock 6,000 YOLO                                                    | cost    228 | true 
+PASS | accept | lock 10,044 YOLO                                                   | cost    231 | true 
+PASS | reject | lock one nano over half the cap                                    | cost    140 | script is false 
+PASS | reject | lock 10,044 in year two, when half the cap is 5,022                | cost    142 | script is false 
+PASS | accept | lock 5,022 in year two                                             | cost    233 | true 
+PASS | accept | lock exactly 1 YOLO (the minimum)                                  | cost    231 | true 
+PASS | reject | lock below the minimum                                             | cost    120 | script is false 
+PASS | reject | record more than was paid in                                       | cost    196 | script is false 
+PASS | reject | record less than was paid in                                       | cost    196 | script is false 
+PASS | reject | lock number not advanced                                           | cost    214 | script is false 
+PASS | reject | lock touches the paid-returns registry                             | cost    205 | script is false 
+PASS | reject | lock touches the cap state                                         | cost    223 | script is false 
+PASS | reject | lock moves the Vault to another script                             | cost     71 | script is false 
+PASS | reject | lock drops the Vault NFT                                           | cost     80 | script is false 
+PASS | reject | recipient hash of the wrong length                                 | cost    142 | script is false 
+
+== Pool: claim (going out, YOLO to Ergo) ==
+PASS | reject | claim with the wYOLO sent to another script                        | cost    670 | script is false 
+PASS | reject | claim paying one unit too many                                     | cost    686 | script is false 
+PASS | reject | claim paying one unit too few                                      | cost    686 | script is false 
+PASS | reject | claim taking one extra unit out of the Pool                        | cost    689 | script is false 
+PASS | reject | claim with work one unit short of 720 blocks                       | cost    563 | script is false 
+PASS | reject | claim at a header not on the relay's best chain                    | cost    532 | script is false 
+PASS | reject | claim with a data input that is not Relay E                        | cost    170 | script is false 
+PASS | reject | claim against a Vault box that is not in the state                 | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | claim against a look-alike box without the Vault NFT               | cost    503 | script is false 
+PASS | reject | claim of a lock number that does not exist                         | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | claim that also changes the returns tree                           | cost    773 | script is false 
+PASS | reject | claim that changes the return number                               | cost    781 | script is false 
+PASS | reject | claim moves the Pool to another script                             | cost     97 | script is false 
+PASS | reject | claim drops the Pool NFT                                           | cost     -1 | error: ArrayIndexOutOfBoundsException Index 1 out of bounds for length 1 
+PASS | reject | claim swaps the Pool's token for another                           | cost    117 | script is false 
+PASS | reject | claim reduces the Pool's ERG                                       | cost    122 | script is false 
+PASS | reject | claim starts its cap window 21 blocks in the past                  | cost    713 | script is false 
+PASS | accept | claim lock 0: 10,044 wYOLO                                         | cost    792 | true 
+PASS | reject | claim lock 0 a second time                                         | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | claim lock 1 (6,000) in year two, when the cap is 10,044 and 10,044 is used | cost    716 | script is false 
+PASS | accept | same claim one YOLO block before year two                          | cost    786 | true 
+PASS | accept | claim lock 2 (10,044) in the same window: exactly 20,088           | cost    788 | true 
+PASS | reject | claim lock 1 (6,000) in the same window: 26,088 is over the 20,088 cap | cost    714 | script is false 
+PASS | reject | claim lock 1 on the last block of the window                       | cost    714 | script is false 
+PASS | reject | after 5 idle days: window start set in the past, to take a missed day's cap | cost    713 | script is false 
+PASS | accept | claim lock 1 on the first block of the next window                 | cost    793 | true 
+PASS | reject | claim lock 2 again in a fresh window, where the cap would allow it | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | claim lock 0 again in a fresh window, where the cap would allow it | cost     -1 | error: NoSuchElementException None.get 
+
+== Pool: return ==
+PASS | accept | return 4,000 wYOLO                                                 | cost    287 | true 
+PASS | accept | return 10,044 wYOLO (the most allowed in year one)                 | cost    287 | true 
+PASS | reject | return one unit over half the cap                                  | cost    199 | script is false 
+PASS | reject | return 10,044 when the relay is in YOLO's year two                 | cost    201 | script is false 
+PASS | reject | return with a data input that is not Relay E                       | cost    170 | script is false 
+PASS | reject | return below the minimum                                           | cost    195 | script is false 
+PASS | reject | record more than was returned                                      | cost    264 | script is false 
+PASS | reject | return number not advanced                                         | cost    273 | script is false 
+PASS | reject | return touches the paid-locks registry                             | cost    210 | script is false 
+PASS | reject | return touches the cap state                                       | cost    283 | script is false 
+PASS | reject | return moves the Pool to another script                            | cost     97 | script is false 
+PASS | reject | return swaps the Pool's token for another                          | cost    117 | script is false 
+PASS | reject | return reduces the Pool's ERG                                      | cost    122 | script is false 
+
+== Vault: release (coming back, Ergo to YOLO) ==
+PASS | reject | release paying another script                                      | cost    628 | script is false 
+PASS | reject | release paying one nano too few                                    | cost    631 | script is false 
+PASS | accept | release paying more out of the payer's own pocket (allowed)        | cost    755 | true 
+PASS | reject | release taking one extra nano out of the Vault                     | cost    637 | script is false 
+PASS | reject | release with work one unit short of 30 blocks                      | cost    520 | script is false 
+PASS | reject | release at a header not on the relay's best chain                  | cost    489 | script is false 
+PASS | reject | release with a data input that is not Relay Y                      | cost    447 | script is false 
+PASS | reject | release against a Pool box that is not in the state                | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | release against a look-alike box without the Pool NFT              | cost    444 | script is false 
+PASS | reject | release of a return number that does not exist                     | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | release that also changes the locks tree                           | cost    694 | script is false 
+PASS | reject | release moves the Vault to another script                          | cost     71 | script is false 
+PASS | reject | release drops the Vault NFT                                        | cost     80 | script is false 
+PASS | reject | release starts its cap window 81 blocks in the past                | cost    661 | script is false 
+PASS | accept | release return 0: 4,000 YOLO                                       | cost    755 | true 
+PASS | reject | release return 0 a second time                                     | cost     -1 | error: NoSuchElementException None.get 
+PASS | accept | release return 1 (10,044) in the same window: 14,044 used          | cost    749 | true 
+      books after the round trip: Vault holds 12044 YOLO; wYOLO outside the Pool 12044
+
+== Pause ==
+PASS | accept | Vault: a release with no pause set                                 | cost    753 | true 
+PASS | accept | Vault: pause for a week                                            | cost    258 | reduces to 2 of the 3 signer keys 
+PASS | reject | Vault: pause for a week and one block                              | cost    222 | script is false 
+PASS | reject | Vault: pause that takes one unit out                               | cost    225 | script is false 
+PASS | reject | Vault: pause that changes a tree                                   | cost    241 | script is false 
+PASS | reject | Vault: pause that changes the cap state                            | cost    258 | script is false 
+PASS | reject | Vault: pause that changes the record number                        | cost    249 | script is false 
+PASS | reject | Vault: pause that moves the box to another script                  | cost    170 | script is false 
+PASS | reject | Vault: pause to a negative height other than -1                    | cost    214 | script is false 
+PASS | accept | Vault: lock with the output's creation height 80 blocks old (allowed) | cost    231 | true 
+PASS | reject | Vault: lock with the output's creation height 81 blocks old        | cost     93 | script is false 
+PASS | reject | Vault: release with the output's creation height 81 blocks old     | cost     93 | script is false 
+PASS | reject | Vault: pause with the output's creation height 81 blocks old       | cost    192 | script is false 
+PASS | reject | Vault: release while paused                                        | cost    746 | script is false 
+PASS | reject | Vault: release on the last paused block                            | cost    746 | script is false 
+PASS | accept | Vault: release on the first block after the pause ends by itself   | cost    753 | true 
+PASS | accept | Vault: lock while paused (still works)                             | cost    231 | true 
+PASS | reject | Vault: lock that clears the pause                                  | cost    231 | script is false 
+PASS | reject | Vault: release after the pause that also sets a new pause          | cost    753 | script is false 
+PASS | accept | Vault: signers renew a running pause                               | cost    258 | reduces to 2 of the 3 signer keys 
+PASS | accept | Vault: signers end a pause early                                   | cost    258 | reduces to 2 of the 3 signer keys 
+PASS | accept | Vault: signers remove the pause for good (-1)                      | cost    246 | reduces to 2 of the 3 signer keys 
+PASS | reject | Vault: pause after it was removed for good                         | cost    206 | script is false 
+PASS | accept | Vault: release after the pause was removed                         | cost    753 | true 
+PASS | accept | Pool: a claim with no pause set                                    | cost    795 | true 
+PASS | accept | Pool: pause for a week                                             | cost    295 | reduces to 2 of the 3 signer keys 
+PASS | reject | Pool: pause for a week and one block                               | cost    260 | script is false 
+PASS | reject | Pool: pause that takes one unit out                                | cost    261 | script is false 
+PASS | reject | Pool: pause that changes a tree                                    | cost    269 | script is false 
+PASS | reject | Pool: pause that changes the cap state                             | cost    295 | script is false 
+PASS | reject | Pool: pause that changes the record number                         | cost    285 | script is false 
+PASS | reject | Pool: pause that moves the box to another script                   | cost    197 | script is false 
+PASS | reject | Pool: pause to a negative height other than -1                     | cost    252 | script is false 
+PASS | accept | Pool: return with the output's creation height 20 blocks old (allowed) | cost    290 | true 
+PASS | reject | Pool: return with the output's creation height 21 blocks old       | cost    131 | script is false 
+PASS | reject | Pool: claim with the output's creation height 21 blocks old        | cost    131 | script is false 
+PASS | reject | Pool: pause with the output's creation height 21 blocks old        | cost    230 | script is false 
+PASS | reject | Pool: claim while paused                                           | cost    787 | script is false 
+PASS | reject | Pool: claim on the last paused block                               | cost    787 | script is false 
+PASS | accept | Pool: claim on the first block after the pause ends by itself      | cost    795 | true 
+PASS | accept | Pool: return while paused (still works)                            | cost    290 | true 
+PASS | reject | Pool: return that clears the pause                                 | cost    290 | script is false 
+PASS | reject | Pool: claim after the pause that also sets a new pause             | cost    795 | script is false 
+PASS | accept | Pool: signers renew a running pause                                | cost    295 | reduces to 2 of the 3 signer keys 
+PASS | accept | Pool: signers end a pause early                                    | cost    295 | reduces to 2 of the 3 signer keys 
+PASS | accept | Pool: signers remove the pause for good (-1)                       | cost    282 | reduces to 2 of the 3 signer keys 
+PASS | reject | Pool: pause after it was removed for good                          | cost    245 | script is false 
+PASS | accept | Pool: claim after the pause was removed                            | cost    795 | true 
+
+== Start-up checks ==
+      empty tree digest: 4ec61f485b98eb87153f7c57db4f5ecd75556fddbc403b41acf8441fde8e160900  (flags: insert only; key length 32; value length open)
+PASS | accept | a correctly made Vault                                             | cost      0 | all checks hold 
+PASS | reject | Vault with one lock already written in                             | cost      0 | caught: both trees are empty, insert-only, 32-byte keys; record number is 0 
+PASS | reject | Vault with a lock written in and the number left at 0              | cost      0 | caught: both trees are empty, insert-only, 32-byte keys 
+PASS | reject | Vault with a return already marked paid                            | cost      0 | caught: both trees are empty, insert-only, 32-byte keys 
+PASS | reject | Vault that starts paused                                           | cost      0 | caught: pause is 0 (not paused, not removed) 
+PASS | reject | Vault with the cap already used                                    | cost      0 | caught: cap state is (0, 0) 
+PASS | reject | Vault under a different script                                     | cost      0 | caught: script is the published one 
+PASS | accept | a correctly made Pool                                              | cost      0 | all checks hold 
+PASS | reject | Pool holding one wYOLO unit less than was made                     | cost      0 | caught: tokens are exactly the expected ones 
+PASS | reject | Pool with a lock already marked paid                               | cost      0 | caught: both trees are empty, insert-only, 32-byte keys 
+PASS | reject | Pool with a return already written in                              | cost      0 | caught: both trees are empty, insert-only, 32-byte keys 
+PASS | accept | a correctly made Relay Y                                           | cost      0 | all checks hold 
+PASS | reject | Relay Y that already holds a second header                         | cost      0 | caught: best-chain tree holds the start header and nothing else; all-headers tree holds the start header's row and nothing else; tip is the start header 
+PASS | reject | Relay Y whose tip is not the start header                          | cost      0 | caught: tip is the start header 
+PASS | reject | Relay Y whose start header was edited (id no longer matches)       | cost      0 | caught: start header bytes hash to the stated id 
+PASS | reject | Relay Y under a different script                                   | cost      0 | caught: script is the published one 
+
+TOTAL: 138 passed, 0 failed

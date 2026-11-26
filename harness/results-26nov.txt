@@ -1,0 +1,79 @@
+relay_y_v0 tree: 565 bytes
+
+== Relay Y: a real fork, in the order a relay could see it ==
+PASS | accept | extend the tip (1924817)                                           | cost    467 | true 
+PASS | accept | extend the tip with the block that later lost (1924818 orphan)     | cost    476 | true 
+PASS | accept | add a side branch of equal work (1924818 main), tip stays          | cost    478 | true 
+PASS | reject |   same, but the output claims the tip moved                        | cost    405 | script is false 
+PASS | accept | switch to the heavier branch (1924819 main)                        | cost    480 | true 
+PASS | reject |   same, but the output keeps the old tip                           | cost    409 | script is false 
+PASS | accept | add the second real orphan (1924819 orphan), tip stays             | cost    482 | true 
+PASS | accept | extend (1924820)                                                   | cost    481 | true 
+PASS | accept | extend (1924821)                                                   | cost    487 | true 
+      best-chain tree after the switch holds exactly the six main-chain headers: yes
+
+== Relay Y: things that must be refused ==
+PASS | reject | bad work: nonce changed by one bit                                 | cost    282 | script is false 
+PASS | reject | bad work: timestamp changed by one bit                             | cost    282 | script is false 
+PASS | reject | unknown parent (1924818 when the relay holds only 1924816)         | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | the same header submitted twice                                    | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | output moved to another script                                     | cost    431 | script is false 
+PASS | reject | output drops the relay token                                       | cost    439 | script is false 
+PASS | reject | output value reduced by 1                                          | cost    458 | script is false 
+PASS | accept | output value raised by 1 (allowed)                                 | cost    467 | true 
+PASS | reject | claimed cumulative work one too high                               | cost    326 | script is false 
+PASS | reject | parent chain tree swapped for another tree                         | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | all-headers tree on the output left unchanged                      | cost    380 | script is false 
+
+== Relay Y: reward for moving the tip, and the rent clock ==
+PASS | accept | tip moves, box holds 2 YOLO: relayer takes the reward              | cost    467 | true 
+PASS | reject |   takes one nano more than the reward                              | cost    458 | script is false 
+PASS | accept | box holds exactly floor + reward: reward allowed                   | cost    467 | true 
+PASS | reject | box holds one nano less than floor + reward: no reward             | cost    458 | script is false 
+PASS | accept |   same box, header accepted without a reward                       | cost    467 | true 
+PASS | reject | side branch (tip does not move) taking the reward                  | cost    468 | script is false 
+PASS | accept | output creation height 80 blocks old (allowed)                     | cost    467 | true 
+PASS | reject | output creation height 81 blocks old                               | cost    467 | script is false 
+
+== Relay Y: how far below the tip a parent may be ==
+PASS | accept | parent 720 below the tip (side branch, tip stays)                  | cost    469 | true 
+PASS | reject | parent 721 below the tip                                           | cost    293 | script is false 
+
+== Relay Y: difficulty rule, real headers across a real change ==
+PASS | accept | extend (1924989, nBits 104330148)                                  | cost    469 | true 
+PASS | accept | extend (1924990, nBits 104330148)                                  | cost    472 | true 
+PASS | accept | extend (1924991, nBits 104330148)                                  | cost    476 | true 
+PASS | accept | extend (1924992, nBits 104330148)                                  | cost    479 | true 
+PASS | accept | extend (1924993, nBits 104828232)  <- difficulty changes here for real | cost    507 | true 
+PASS | accept | extend (1924994, nBits 104828232)                                  | cost    481 | true 
+PASS | accept | extend (1924995, nBits 104828232)                                  | cost    481 | true 
+PASS | accept | extend (1924996, nBits 104828232)                                  | cost    486 | true 
+
+== Relay Y: difficulty rule, refusals ==
+PASS | reject | inside an epoch, parent recorded with a different difficulty       | cost    297 | script is false 
+PASS | accept | at the boundary, up by 1.4978x                                     | cost    495 | true 
+PASS | reject | at the boundary, up by 1.5023x                                     | cost    307 | script is false 
+PASS | accept | at the boundary, down to 0.5005x                                   | cost    495 | true 
+PASS | reject | at the boundary, down to 0.4995x                                   | cost    323 | script is false 
+
+== Reading side ==
+relay_read_v0 tree: 252 bytes
+      box bytes decode to a box whose id is the state-tree key: true; script bytes match: true; value match: true
+PASS | accept | box proven at a header on the best chain, exactly 30 blocks of work on top | cost    253 | true 
+PASS | reject | one unit of work short of 30 blocks                                | cost    204 | script is false 
+PASS | reject | header known to the relay but not on its best chain                | cost    173 | script is false 
+PASS | reject | data input is not the relay (other token)                          | cost    131 | script is false 
+PASS | reject | box that is not in the state (larger amount, same script)          | cost     -1 | error: NoSuchElementException None.get 
+PASS | reject | box that is in the state but under another script                  | cost    243 | script is false 
+PASS | reject | real key's proof with other box bytes                              | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(-69,-81,25,38,-119,- 
+
+== Reading side: real header, real boxes and real proofs from a YOLO test node ==
+PASS | accept | box 5eb6b98ca626 (849 bytes) proven at YOLO block 3988, proof 1397 bytes | cost    369 | true 
+PASS | accept | box 207c3d0d0583 (330 bytes) proven at YOLO block 3988, proof 912 bytes | cost    301 | true 
+PASS | accept | box 2ea585d1fa02 (330 bytes) proven at YOLO block 3988, proof 878 bytes | cost    299 | true 
+PASS | accept | box 008c68c06433 (97 bytes) proven at YOLO block 3988, proof 679 bytes | cost    269 | true 
+PASS | reject | one box's bytes with another box's proof                           | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(46,-128,-75,13,-6,83 
+PASS | reject | real proof, box bytes with the amount changed                      | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(46,-128,-75,13,-6,83 
+PASS | reject | real proof against a header with a different state root            | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(47,-128,-75,13,-6,83 
+
+TOTAL: 57 passed, 0 failed

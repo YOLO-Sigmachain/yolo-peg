@@ -1,0 +1,30 @@
+PASS | mined   | mint RelayY-test: token 009184e03133, tx 5a95623f6b5d, 605 bytes, block 3991
+PASS | mined   | create Relay Y, starting at Ergo header 1924816: box ca8526cca0c3, 565-byte script, tx 1162 bytes, block 3993
+PASS | mined   | extend the tip (1924817) | tx 48770da6441f, 1667 bytes, block 3997 | tip moved: true; tip now a4ce37ddab1a at 1924817; headers held 2
+PASS | refused | bad work: nonce changed by one bit | node would not sign: Malformed request: Script reduced to false
+PASS | refused | output moved to another script | node would not sign: Malformed request: Script reduced to false
+PASS | refused | tip moves but the relayer takes twice the reward | node would not sign: Malformed request: Script reduced to false
+PASS | mined   | extend the tip with the block that later lost (1924818 orphan), relayer takes the reward | tx 3852a771d736, 1773 bytes, block 3999 | tip moved: true; tip now 076c14de8497 at 1924818; headers held 3
+PASS | refused | side branch taking the reward | node would not sign: Malformed request: Script reduced to false
+PASS | mined   | add a side branch of equal work (1924818 main), tip stays | tx 9f9ca06857c9, 1801 bytes, block 4001 | tip moved: false; tip now 076c14de8497 at 1924818; headers held 4
+PASS | mined   | switch to the heavier branch (1924819 main) | tx f36bb892f879, 1871 bytes, block 4003 | tip moved: true; tip now ba7350e17dce at 1924819; headers held 5
+PASS | mined   | add the second real orphan (1924819 orphan), tip stays | tx 02109c4efa8e, 1905 bytes, block 4005 | tip moved: false; tip now ba7350e17dce at 1924819; headers held 6
+PASS | mined   | extend (1924820) | tx 874aaa42811d, 1864 bytes, block 4007 | tip moved: true; tip now 4b9e86f048df at 1924820; headers held 7
+PASS | mined   | extend (1924821) | tx 6141ee745643, 2008 bytes, block 4009 | tip moved: true; tip now 6bea28b25787 at 1924821; headers held 8
+PASS | mined   | mint Vault A (wallet holds exactly two of the three signer keys)-test: token 00cff0a8d50f, tx d073eb5a3b35, 623 bytes, block 4012
+PASS | mined   | create Vault A (wallet holds exactly two of the three signer keys): box 337e1a7a5235, 1166-byte script, tx 1724 bytes, block 4014
+PASS | mined   | lock 10 YOLO | tx 369b2cb90fa3, 1689 bytes, block 4016
+PASS | refused | lock that records one nano more than was paid in | node would not sign: Malformed request: Script reduced to false
+PASS | refused | lock below the 1 YOLO minimum | node would not sign: Malformed request: Script reduced to false
+PASS | mined   | lock 25 YOLO | tx cc856e1df36a, 1725 bytes, block 4018
+PASS | refused | pause for a week and 50 blocks | node would not sign: Malformed request: Script reduced to false
+PASS | refused | pause that takes one nano out of the Vault | node would not sign: Malformed request: Script reduced to false
+PASS | mined   | pause for 200 blocks, signed with two of the three keys | tx aac5d39d9e56, 1728 bytes, block 4020
+PASS | mined   | lock 5 YOLO while paused (still works) | tx 2a072fc40d31, 1767 bytes, block 4023
+PASS | mined   | signers remove the pause for good (-1) | tx 5751d68e5328, 1727 bytes, block 4025
+PASS | refused | pause after it was removed for good | node would not sign: Malformed request: Script reduced to false
+PASS | mined   | lock 3 YOLO after the pause was removed | tx 8266fbc99f1e, 1800 bytes, block 4027
+PASS | mined   | mint Vault B (wallet holds only one of the three signer keys)-test: token 010e003b1181, tx e2dfb3c0663e, 586 bytes, block 4029
+PASS | mined   | create Vault B (wallet holds only one of the three signer keys): box 7f6e369a36dc, 1166-byte script, tx 1758 bytes, block 4031
+PASS | refused | pause with only one of three signer keys available | node would not sign: Malformed request: assertion failed: Tree root should be real but was CThresholdUnproven(CTHRESHOLD(2,WrappedArray(ProveDlog(Ecp((fb491749bf59b3023bd1
+PASS | mined   | lock 2 YOLO into Vault B (locks need no signer) | tx 8511613928fe, 1689 bytes, block 4033

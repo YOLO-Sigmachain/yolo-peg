@@ -1,0 +1,203 @@
+// Harness for the batch relays (relay_y_batch_v0.es, relay_e_batch_v0.es). Uses RelayHarness's helpers.
+//
+// Part 1: the existing relay cases, run as batches, plus batch-only cases.
+// Part 2: script cost and transaction size for N = 1, 5, 10, 20, 30, 50, and the largest N that fits.
+//
+// Transaction cost is computed the way the node does (ErgoTransaction.scala, lines 193 to 197 and 377 to 380):
+// 10,000 + inputs x inputCost + data inputs x dataInputCost + outputs x outputCost + token access + each
+// input's script cost. The paying input is a real P2PK box whose verify cost is measured here with a real proof.
+// Size is the serialized signed transaction: relay input with its context variables, a P2PK input with a
+// 56-byte proof, the relay output, a fee box and a change box.
+//
+// Run: scala-cli ... --main-class BatchHarness RelayHarness.scala PegHarness.scala BatchHarness.scala -- <dir>
+//      <ergo fork> <ergo boundary> <yolo boundary> <ergo run of 51+> <yolo run of 51+>
+
+import org.ergoplatform._
+import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R6, R7, R8}
+import scorex.crypto.authds.{ADKey, ADValue}
+import scorex.crypto.authds.avltree.batch.Insert
+import scorex.crypto.hash.Blake2b256
+import sigma.{Colls, Header, VersionContext}
+import sigma.ast._
+import sigma.data.{AvlTreeData, ProveDlog, TrivialProp}
+import sigma.interpreter.{ContextExtension, ProverResult}
+import sigma.util.NBitsUtils
+import sigmastate.crypto.DLogProtocol.DLogProverInput
+import sigmastate.interpreter.ProverInterpreter
+import sigmastate.eval.CPreHeader
+import scala.io.Source
+import RelayHarness._
+
+object BatchHarness {
+  case class BB(output: (State, State) => State = (_, h) => h, outTree: ErgoTree => ErgoTree = t => t,
+                workDelta: Int => BigInt = _ => BigInt(0), digestLie: Int = -1, keepAll: Boolean = false,
+                selfValue: Long = 1000000000L, outValueDelta: Long = 0L, outHeight: Int = 1000)
+  case class Sub(r: Result, after: State, vars: Map[Byte, EvaluatedValue[_ <: SType]], self: ErgoBox, out: ErgoBoxCandidate)
+
+  val P2PK_TREE: ErgoTree = ErgoTree.fromSigmaBoolean(ProveDlog(DLogProverInput(BigInt(12345).bigInteger).publicImage.value))
+  val FEE_TREE: ErgoTree = sigma.serialization.ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(unhex(
+    "1005040004000e36100204a00b08cd0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ea02d192a39a8cc7a701730073011001020402d19683030193a38cc7b2a57300000193c2b2a57301007473027303830108cdeeac93b1a57304"))
+
+  def submitBatch(tree: ErgoTree, st: State, hs: Seq[H], b: BB = BB()): Sub = {
+    val all = prover(st.allEntries)
+    val parentLookup = lookupProof(all, hs.head.parentId)
+    val self = new ErgoBox(b.selfValue, tree, tokens(relayNft), st.registers, txId, 0.toShort, 100)
+    val parentOpt = st.recs.get(hex(hs.head.parentId))
+    val parent = parentOpt.getOrElse(st.recs(hex(st.tipId)))   // unknown parent: build against the tip, the contract must refuse
+    val cp = prover(parent.chain)
+    var chain = parent.chain; var work = parent.cumWork
+    val proofs = scala.collection.mutable.ArrayBuffer[Array[Byte]](); val digests = scala.collection.mutable.ArrayBuffer[Array[Byte]]()
+    val works = scala.collection.mutable.ArrayBuffer[Array[Byte]](); val recs = scala.collection.mutable.ArrayBuffer[Rec]()
+    for ((h, i) <- hs.zipWithIndex) {
+      work = work + h.diff
+      proofs += insertProof(cp, h.id, long8(h.height)).getOrElse(Array[Byte]())
+      chain = chain :+ ((h.id, long8(h.height)))
+      digests += (if (i == b.digestLie) Blake2b256(("lie" + i).getBytes) ++ Array[Byte](1) else cp.digest)
+      works += (work + b.workDelta(i)).toByteArray
+      recs += Rec(h.id, h.height, h.nBits, chain, work)
+    }
+    hs.indices.foreach { i => all.performOneOperation(Insert(ADKey @@ hs(i).id, ADValue @@ (long8(hs(i).height) ++ long8(hs(i).nBits) ++ digests(i) ++ works(i)))) }
+    val allProof = all.generateProof()
+    val lastWork = work
+    val moved = lastWork > st.tipWork
+    var recMap = st.recs; var order = st.order
+    recs.foreach { r => recMap += hex(r.id) -> r; if (!order.contains(hex(r.id))) order :+= hex(r.id) }
+    val honest = State(recMap, order, if (moved) digests.last else st.bestChainDigest, if (moved) hs.last.height else st.tipHeight,
+      if (moved) hs.last.id else st.tipId, if (moved) lastWork else st.tipWork)
+    val claimed = b.output(st, honest)
+    // A batch that repeats a header has no honest successor state; the output then repeats the old registers.
+    val buildable = scala.util.Try(claimed.registers).isSuccess
+    val outRegs = (if (buildable) claimed.registers else st.registers) + (R5 -> AvlTreeConstant(RelayHarness.tree(if (b.keepAll) prover(st.allEntries).digest else all.digest)))
+    val out = new ErgoBoxCandidate(b.selfValue + b.outValueDelta, b.outTree(tree), b.outHeight, tokens(relayNft), outRegs)
+    val cc = { (xs: Seq[Array[Byte]]) => Constant[SType](Colls.fromArray(xs.map(x => Colls.fromArray(x)).toArray).asInstanceOf[SType#WrappedType], SCollection(SCollection(SByte))) }
+    val vars = Map[Byte, EvaluatedValue[_ <: SType]](
+      1.toByte -> cc(hs.map(_.bytes)), 3.toByte -> ByteArrayConstant(parentLookup),
+      4.toByte -> AvlTreeConstant(RelayHarness.tree(prover(parent.chain).digest)), 5.toByte -> cc(proofs.toSeq),
+      6.toByte -> ByteArrayConstant(allProof), 7.toByte -> cc(works.toSeq), 8.toByte -> cc(digests.toSeq))
+    Sub(evaluate(tree, self, out, vars), if (parentOpt.isDefined && buildable) honest else st, vars, self, out)
+  }
+
+  // ---------- cost and size ----------
+  lazy val p2pkVerifyCost: Long = {
+    val secret = DLogProverInput(BigInt(12345).bigInteger)
+    val box = new ErgoBox(5000000000L, P2PK_TREE, Colls.emptyColl, Map(), txId, 1.toShort, 100)
+    val tx = new UnsignedErgoLikeTransaction(IndexedSeq(new UnsignedInput(box.id)), IndexedSeq(), IndexedSeq(new ErgoBoxCandidate(box.value, P2PK_TREE, 101)))
+    val pre = CPreHeader(4.toByte, coll(new Array[Byte](32)), 1700000000000L, 100000000L, 1000, G.groupGenerator, coll(new Array[Byte](3)))
+    val ctx = new ErgoLikeContext(AvlTreeData.dummy, Colls.emptyColl[Header](sigma.HeaderRType), pre, IndexedSeq(), IndexedSeq(box), tx, 0,
+      ContextExtension.empty, org.ergoplatform.validation.ValidationRules.currentSettings, 1000000L, 0L, 3.toByte)
+    val msg = tx.messageToSign
+    val p = new ErgoLikeInterpreter() with ProverInterpreter { override type CTX = ErgoLikeContext; override val secrets = Seq(secret) }
+    val proof = p.prove(P2PK_TREE, ctx, msg).get
+    val v = new ErgoLikeInterpreter() { override type CTX = ErgoLikeContext }
+    v.verify(P2PK_TREE, ctx, proof: ProverResult, msg).get._2
+  }
+  case class Params(name: String, inputCost: Long, outputCost: Long, dataInputCost: Long, tokenAccess: Long)
+  def txCost(p: Params, scriptCost: Long): Long =
+    10000L + 2 * p.inputCost + 3 * p.outputCost + 4 * p.tokenAccess + scriptCost + p2pkVerifyCost
+  def txSize(s: Sub): Int = {
+    val fund = new Input(Blake2b256("fund".getBytes).asInstanceOf[Array[Byte]] match { case a => ADKey @@ a },
+      ProverResult(new Array[Byte](56), ContextExtension.empty))
+    val relayIn = new Input(s.self.id, ProverResult(Array[Byte](), ContextExtension(s.vars)))
+    val outs = IndexedSeq(s.out, new ErgoBoxCandidate(2000000L, FEE_TREE, 1000), new ErgoBoxCandidate(5000000000L, P2PK_TREE, 1000))
+    val tx = new ErgoLikeTransaction(IndexedSeq(relayIn, fund), IndexedSeq(), outs)
+    ErgoLikeTransaction.serializer.toBytes(tx).length
+  }
+
+  def main(args: Array[String]): Unit = VersionContext.withVersions(3, 3) {
+    val dir = args(0)
+    val efork = load(args(1)); val ebnd = load(args(2)); val ybnd = load(args(3)); val erun = load(args(4)); val yrun = load(args(5))
+    val ry = compile(Source.fromFile(dir + "/relay_y_batch_v0.es").mkString)
+    val re = compile(Source.fromFile(dir + "/relay_e_batch_v0.es").mkString)
+    println(s"relay_y_batch_v0 tree: ${ry.bytes.length} bytes; relay_e_batch_v0 tree: ${re.bytes.length} bytes")
+    def f(h: Int, tag: String = "main"): H = efork.find(x => x.height == h && x.tag == tag).get
+    val other = compile("{ sigmaProp(HEIGHT > 0) }")
+
+    println("\n== Relay Y batch: the real fork ==")
+    var st = startAt(f(1924816))
+    var r = submitBatch(ry, st, Seq(f(1924817), f(1924818, "orphan"))); check("batch of 2: extend the tip to the block that later lost", true, r.r); st = r.after
+    val beforeSide = st
+    r = submitBatch(ry, st, Seq(f(1924818))); check("batch of 1: side branch of equal work, tip stays", true, r.r); st = r.after
+    assert(hex(st.tipId) == hex(f(1924818, "orphan").id))
+    check("  same, but the output claims the tip moved", false, submitBatch(ry, beforeSide, Seq(f(1924818)), BB(output = (s, h) =>
+      h.copy(bestChainDigest = h.recs(hex(f(1924818).id)).chainDigest, tipId = f(1924818).id))).r)
+    val beforeSwitch = st
+    r = submitBatch(ry, st, Seq(f(1924819), f(1924820), f(1924821))); check("batch of 3 on the side branch: heavier, the tip switches", true, r.r); st = r.after
+    assert(hex(st.tipId) == hex(f(1924821).id))
+    val mainIds = Seq(1924816, 1924817, 1924818, 1924819, 1924820, 1924821).map(h => hex(f(h).id))
+    assert(hex(st.bestChainDigest) == hex(prover(mainIds.map(i => (unhex(i), long8(st.recs(i).height)))).digest))
+    println("      best-chain tree after the switch holds exactly the six main-chain headers: yes")
+    check("  same batch, but the output keeps the old tip", false, submitBatch(ry, beforeSwitch, Seq(f(1924819), f(1924820), f(1924821)),
+      BB(output = (o, h) => h.copy(bestChainDigest = o.bestChainDigest, tipHeight = o.tipHeight, tipId = o.tipId, tipWork = o.tipWork))).r)
+    r = submitBatch(ry, st, Seq(f(1924819, "orphan"))); check("batch of 1: the second real orphan, tip stays", true, r.r)
+
+    println("\n== Relay Y batch: refusals ==")
+    val s0 = startAt(f(1924816))
+    val e1 = f(1924817); val e2 = f(1924818, "orphan")
+    val badNonce = rebuilt(e1, bs => { bs(bs.length - 1) = (bs(bs.length - 1) ^ 1).toByte; bs })
+    check("bad work: nonce changed by one bit (batch of 1)", false, submitBatch(ry, s0, Seq(badNonce)).r)
+    check("bad header in the middle of a batch of 3", false, submitBatch(ry, startAt(f(1924816)), Seq(e1, rebuilt(e2, bs => { bs(bs.length - 1) = (bs(bs.length - 1) ^ 1).toByte; bs }), f(1924819))).r)
+    check("bad header last in a batch of 2 (isolates proof of work)", false, submitBatch(ry, s0, Seq(e1, rebuilt(e2, bs => { bs(bs.length - 1) = (bs(bs.length - 1) ^ 1).toByte; bs }))).r)
+    check("batch that does not link: 1924817 then 1924819", false, submitBatch(ry, s0, Seq(e1, f(1924819))).r)
+    check("batch in the wrong order", false, submitBatch(ry, s0, Seq(e2, e1)).r)
+    check("unknown parent (first header's parent not held)", false, submitBatch(ry, s0, Seq(f(1924818), f(1924819))).r)
+    check("the same header twice in one batch", false, submitBatch(ry, s0, Seq(e1, e1)).r)
+    check("a header already held, resubmitted in a batch", false, submitBatch(ry, submitBatch(ry, s0, Seq(e1)).after, Seq(e1, e2)).r)
+    check("cumulative work overstated on header 2 of 2", false, submitBatch(ry, s0, Seq(e1, e2), BB(workDelta = i => if (i == 1) 1 else 0)).r)
+    check("cumulative work overstated on header 1 of 2 only", false, submitBatch(ry, s0, Seq(e1, e2), BB(workDelta = i => if (i == 0) 1 else 0)).r)
+    check("chain-tree digest list lies about header 1 of 2", false, submitBatch(ry, s0, Seq(e1, e2), BB(digestLie = 0)).r)
+    check("all-headers tree on the output left unchanged", false, submitBatch(ry, s0, Seq(e1, e2), BB(keepAll = true)).r)
+    check("output moved to another script", false, submitBatch(ry, s0, Seq(e1, e2), BB(outTree = _ => other)).r)
+    check("relayer takes the reward once (allowed)", true, submitBatch(ry, s0, Seq(e1, e2), BB(selfValue = 2000000000L, outValueDelta = -10000000L)).r)
+    check("relayer takes the reward twice in one batch", false, submitBatch(ry, s0, Seq(e1, e2), BB(selfValue = 2000000000L, outValueDelta = -20000000L)).r)
+    check("output creation height 81 blocks old", false, submitBatch(ry, s0, Seq(e1, e2), BB(outHeight = 919)).r)
+    def deep(gap: Int): State = startAt(f(1924816)).copy(tipHeight = 1924816 + gap, tipId = Blake2b256("far".getBytes), tipWork = f(1924816).diff * 100000)
+    check("first parent 720 below the tip", true, submitBatch(ry, deep(720), Seq(e1, e2)).r)
+    check("first parent 721 below the tip", false, submitBatch(ry, deep(721), Seq(e1, e2)).r)
+
+    println("\n== Relay Y batch: difficulty, real Ergo headers across a real change ==")
+    val bs = ebnd
+    check(s"batch of ${bs.size - 1} across the real change at 1924993", true, submitBatch(ry, startAt(bs.head), bs.tail).r)
+    val edge = bs.find(_.height == 1924993).get; val ep = bs.find(_.height == 1924992).get
+    def parentWith(d: BigInt): State = start(ep.id, ep.height, NBitsUtils.encodeCompactBits(d), d)
+    def rt(d: BigInt): BigInt = NBitsUtils.decodeCompactBits(NBitsUtils.encodeCompactBits(d))
+    val after = bs.filter(_.height > 1924993)
+    check("boundary inside a batch, up 1.498x", true, submitBatch(ry, parentWith(rt(edge.diff * 2 / 3 + edge.diff / 1000)), edge +: after).r)
+    check("boundary inside a batch, up 1.502x", false, submitBatch(ry, parentWith(rt(edge.diff * 2 / 3 - edge.diff / 1000)), edge +: after).r)
+    check("boundary inside a batch, down 0.4995x", false, submitBatch(ry, parentWith(rt(edge.diff * 2 + edge.diff / 500)), edge +: after).r)
+    val mid = bs.find(_.height == 1924990).get; val mp = bs.find(_.height == 1924989).get
+    check("change inside a period, in the middle of a batch", false,
+      submitBatch(ry, start(mp.id, mp.height, NBitsUtils.encodeCompactBits(mp.diff * 99 / 100), mp.diff), bs.filter(h => h.height >= 1924990 && h.height <= 1924995)).r)
+
+    println("\n== Relay E batch: real YOLO headers ==")
+    val y = ybnd
+    check(s"batch of ${y.size - 1} across the real change at ${y.find(h => h.height % 64 == 1).get.height}", true, submitBatch(re, startAt(y.head), y.tail).r)
+    val y1 = y(1); val y2 = y(2)
+    check("bad header in the middle of a batch of 3", false, submitBatch(re, startAt(y.head), Seq(y1, rebuilt(y2, b => { b(b.length - 1) = (b(b.length - 1) ^ 1).toByte; b }), y(3))).r)
+    check("bad header last in a batch of 2", false, submitBatch(re, startAt(y.head), Seq(y1, rebuilt(y2, b => { b(b.length - 1) = (b(b.length - 1) ^ 1).toByte; b }))).r)
+    check("batch that does not link", false, submitBatch(re, startAt(y.head), Seq(y1, y(3))).r)
+    val yedge = y.find(h => h.height % 64 == 1).get; val yep = y.find(_.height == yedge.height - 1).get
+    def yparent(d: BigInt): State = start(yep.id, yep.height, NBitsUtils.encodeCompactBits(d), d)
+    check("YOLO boundary inside a batch, up 1.502x", false, submitBatch(re, yparent(rt(yedge.diff * 2 / 3 - yedge.diff / 1000)), y.filter(_.height >= yedge.height)).r)
+    check("Relay E batch given Ergo headers", false, submitBatch(re, startAt(f(1924816)), Seq(e1, e2)).r)
+    check("Relay Y batch given YOLO headers", false, submitBatch(ry, startAt(y.head), Seq(y1, y2)).r)
+
+    println(s"\nCASES: $pass passed, $fail failed")
+
+    // ---------- Part 2: cost and size ----------
+    println(s"\n== Cost and size ==\nP2PK input verify cost, measured: $p2pkVerifyCost")
+    val yoloP = Params("YOLO", 2000, 100, 100, 100); val ergoP = Params("Ergo", 2407, 298, 100, 100)
+    def measure(name: String, t: ErgoTree, run: Vector[H], p: Params, costLimit: Long, ns: Seq[Int]): Unit = {
+      println(s"\n$name (limits: transaction cost $costLimit, size 98,304 bytes)")
+      println(f"${"N"}%4s | ${"script cost"}%11s | ${"tx cost"}%9s | ${"tx bytes"}%9s | ${"per header"}%10s | fits")
+      for (n <- ns if n < run.size) {
+        val s = submitBatch(t, startAt(run.head), run.slice(1, n + 1))
+        val c = txCost(p, s.r.cost); val z = txSize(s)
+        println(f"$n%4d | ${s.r.cost}%11d | $c%9d | $z%9d | ${z / n}%10d | ${if (s.r.accepted && c <= costLimit && z <= 98304) "yes" else "NO (" + s.r.why + ")"}")
+      }
+    }
+    val ns = Seq(1, 5, 10, 20, 30, 50) ++ (60 to 200 by 10)
+    measure("Relay Y batch on YOLO, Ergo mainnet headers", ry, erun, yoloP, 1000000L, ns)
+    measure("Relay E batch on Ergo, YOLO test-chain headers", re, yrun, ergoP, 4900000L, ns)
+    if (fail > 0) sys.exit(1)
+  }
+}

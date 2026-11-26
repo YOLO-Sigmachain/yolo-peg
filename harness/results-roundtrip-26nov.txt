@@ -1,0 +1,83 @@
+PASS | mined   | mint RelayE-standin-test: 1 unit(s), token 019f0e7c975f, block 4188
+PASS | mined   | mint VaultC-test: 1 unit(s), token 01ba8807bdf9, block 4190
+PASS | mined   | mint Pool-test: 1 unit(s), token 01fc42b45349, block 4192
+PASS | mined   | mint wYOLO-test: 177291451000000001 unit(s), token 02263278c05d, block 4194
+PASS | mined   | create Relay E stand-in, starting at YOLO block 4193: box 809bc75152c6, 692-byte script, tx 1328 bytes, block 4197
+PASS | mined   | create Vault C: box 6bd21d72c09c, 1166-byte script, tx 1724 bytes, block 4200
+PASS | mined   | create Pool (holds the whole wYOLO supply): box 07e519bfffe1, 1272-byte script, tx 1872 bytes, block 4202
+PASS | mined   | LOCK 10 YOLO in the Vault | tx 5edfbb0375ed, 1689 bytes, block 4204 | 
+PASS | proof   | Vault box with the lock: 1323-byte box, 1939-byte proof, at block 4204 (4290644eaf20)
+PASS | mined   | relay: YOLO header 4194 | tx 52f68117c22b, 1788 bytes, block 4210 | relay tip now 4194; headers held 2
+PASS | mined   | relay: YOLO header 4195 | tx 26daf4f0ed5d, 1885 bytes, block 4212 | relay tip now 4195; headers held 3
+PASS | mined   | relay: YOLO header 4196 | tx 79a3d048b27c, 1954 bytes, block 4215 | relay tip now 4196; headers held 4
+PASS | mined   | relay: YOLO header 4197 | tx 1e6ca82967e6, 1988 bytes, block 4217 | relay tip now 4197; headers held 5
+PASS | mined   | relay: YOLO header 4198 | tx a1e00ec3dc9c, 2056 bytes, block 4219 | relay tip now 4198; headers held 6
+PASS | mined   | relay: YOLO header 4199 | tx 75f85d2432a8, 2056 bytes, block 4222 | relay tip now 4199; headers held 7
+PASS | mined   | relay: YOLO header 4200 | tx 6f8c0e7bc03d, 1994 bytes, block 4224 | relay tip now 4200; headers held 8
+PASS | mined   | relay: YOLO header 4201 | tx 0f170d2ed5d3, 2090 bytes, block 4226 | relay tip now 4201; headers held 9
+PASS | mined   | relay: YOLO header 4202 | tx dcb010abb24a, 2090 bytes, block 4229 | relay tip now 4202; headers held 10
+PASS | mined   | relay: YOLO header 4203 | tx a48ad5fa52b2, 2090 bytes, block 4231 | relay tip now 4203; headers held 11
+PASS | mined   | relay: YOLO header 4204 | tx 771a32c90cee, 2158 bytes, block 4233 | relay tip now 4204; headers held 12
+PASS | mined   | relay: YOLO header 4205 | tx 9e9c7d231fe4, 2192 bytes, block 4235 | relay tip now 4205; headers held 13
+PASS | mined   | relay: YOLO header 4206 | tx 6da858b6cb48, 2096 bytes, block 4237 | relay tip now 4206; headers held 14
+PASS | mined   | relay: YOLO header 4207 | tx 1e1d34e991ce, 2192 bytes, block 4239 | relay tip now 4207; headers held 15
+PASS | mined   | relay: YOLO header 4208 | tx 3d538e608957, 2158 bytes, block 4241 | relay tip now 4208; headers held 16
+PASS | refused | CLAIM when only 4 blocks are on top of the proven block | node would not sign: Malformed request: Script reduced to false
+PASS | mined   | relay: YOLO header 4209 | tx 797305385dc2, 2260 bytes, block 4243 | relay tip now 4209; headers held 17
+PASS | mined   | relay: YOLO header 4210 | tx d865f94ed592, 2192 bytes, block 4245 | relay tip now 4210; headers held 18
+PASS | mined   | relay: YOLO header 4211 | tx e105cf173f1d, 2226 bytes, block 4247 | relay tip now 4211; headers held 19
+PASS | mined   | CLAIM 10 wYOLO from the Pool | tx cadfef413609, 6117 bytes, block 4249 | amount 10000000000; header 4204 on best chain: true; relay tip 4211
+PASS | refused | CLAIM the same lock a second time | node would not sign: Malformed request: None.get
+PASS | mined   | RETURN 4 wYOLO to the Pool | tx 776e4eb7b7ee, 1970 bytes, block 4252 | 
+PASS | proof   | Pool box with the return: 1475-byte box, 2023-byte proof, at block 4252 (f24c169f9369)
+PASS | mined   | relay: YOLO header 4212 | tx 03498cca929b, 2260 bytes, block 4262 | relay tip now 4212; headers held 20
+PASS | mined   | relay: YOLO header 4213 | tx 5851c3bbe2ce, 2260 bytes, block 4264 | relay tip now 4213; headers held 21
+PASS | mined   | relay: YOLO header 4214 | tx f20fa10121c5, 2260 bytes, block 4266 | relay tip now 4214; headers held 22
+PASS | mined   | relay: YOLO header 4215 | tx a43c41447222, 2226 bytes, block 4268 | relay tip now 4215; headers held 23
+PASS | mined   | relay: YOLO header 4216 | tx 8639967441ed, 2328 bytes, block 4270 | relay tip now 4216; headers held 24
+PASS | mined   | relay: YOLO header 4217 | tx d3d723f5ff4f, 2226 bytes, block 4272 | relay tip now 4217; headers held 25
+PASS | mined   | relay: YOLO header 4218 | tx b078280390f1, 2192 bytes, block 4274 | relay tip now 4218; headers held 26
+PASS | mined   | relay: YOLO header 4219 | tx 101457a05286, 2192 bytes, block 4276 | relay tip now 4219; headers held 27
+PASS | mined   | relay: YOLO header 4220 | tx 2dc302dc17e2, 2226 bytes, block 4279 | relay tip now 4220; headers held 28
+PASS | mined   | relay: YOLO header 4221 | tx 02d6db5ab98f, 2260 bytes, block 4281 | relay tip now 4221; headers held 29
+PASS | mined   | relay: YOLO header 4222 | tx 832347f128d7, 2260 bytes, block 4283 | relay tip now 4222; headers held 30
+PASS | mined   | relay: YOLO header 4223 | tx ce16a42c315b, 2294 bytes, block 4286 | relay tip now 4223; headers held 31
+PASS | mined   | relay: YOLO header 4224 | tx 12225a11ff50, 2294 bytes, block 4288 | relay tip now 4224; headers held 32
+PASS | mined   | relay: YOLO header 4225 | tx dcc709e635bd, 2294 bytes, block 4290 | relay tip now 4225; headers held 33
+PASS | mined   | relay: YOLO header 4226 | tx c8b2adf4710f, 2192 bytes, block 4292 | relay tip now 4226; headers held 34
+PASS | mined   | relay: YOLO header 4227 | tx d657a4776293, 2260 bytes, block 4294 | relay tip now 4227; headers held 35
+PASS | mined   | relay: YOLO header 4228 | tx 1b51329d0c9c, 2294 bytes, block 4296 | relay tip now 4228; headers held 36
+PASS | mined   | relay: YOLO header 4229 | tx 5461f148a847, 2294 bytes, block 4298 | relay tip now 4229; headers held 37
+PASS | mined   | relay: YOLO header 4230 | tx d2c5cdb28e49, 2328 bytes, block 4300 | relay tip now 4230; headers held 38
+PASS | mined   | relay: YOLO header 4231 | tx 98f4fe2b72ee, 2362 bytes, block 4303 | relay tip now 4231; headers held 39
+PASS | mined   | relay: YOLO header 4232 | tx c096199713ba, 2294 bytes, block 4305 | relay tip now 4232; headers held 40
+PASS | mined   | relay: YOLO header 4233 | tx ce5ff364bff3, 2294 bytes, block 4307 | relay tip now 4233; headers held 41
+PASS | mined   | relay: YOLO header 4234 | tx 46d652df5beb, 2362 bytes, block 4309 | relay tip now 4234; headers held 42
+PASS | mined   | relay: YOLO header 4235 | tx a71a11f7eb17, 2294 bytes, block 4311 | relay tip now 4235; headers held 43
+PASS | mined   | relay: YOLO header 4236 | tx 93b5b6e1961c, 2362 bytes, block 4313 | relay tip now 4236; headers held 44
+PASS | mined   | relay: YOLO header 4237 | tx 8454dff398de, 2362 bytes, block 4315 | relay tip now 4237; headers held 45
+PASS | mined   | relay: YOLO header 4238 | tx 16e0838faf35, 2328 bytes, block 4318 | relay tip now 4238; headers held 46
+PASS | mined   | relay: YOLO header 4239 | tx f0fa6aefa96c, 2294 bytes, block 4321 | relay tip now 4239; headers held 47
+PASS | mined   | relay: YOLO header 4240 | tx 882919c13e44, 2294 bytes, block 4324 | relay tip now 4240; headers held 48
+PASS | mined   | relay: YOLO header 4241 | tx 0c0518f37163, 2294 bytes, block 4326 | relay tip now 4241; headers held 49
+PASS | mined   | relay: YOLO header 4242 | tx 3fff76f169dd, 2294 bytes, block 4329 | relay tip now 4242; headers held 50
+PASS | mined   | relay: YOLO header 4243 | tx 157e38721db8, 2294 bytes, block 4331 | relay tip now 4243; headers held 51
+PASS | mined   | relay: YOLO header 4244 | tx 3116b3c15f15, 2362 bytes, block 4334 | relay tip now 4244; headers held 52
+PASS | mined   | relay: YOLO header 4245 | tx 5854fcd53838, 2396 bytes, block 4336 | relay tip now 4245; headers held 53
+PASS | mined   | relay: YOLO header 4246 | tx 6fb057f2da75, 2362 bytes, block 4338 | relay tip now 4246; headers held 54
+PASS | mined   | relay: YOLO header 4247 | tx 035e2d0a21cb, 2396 bytes, block 4341 | relay tip now 4247; headers held 55
+PASS | mined   | relay: YOLO header 4248 | tx da194dcd517e, 2396 bytes, block 4343 | relay tip now 4248; headers held 56
+PASS | mined   | relay: YOLO header 4249 | tx 9f001c4e1142, 2328 bytes, block 4345 | relay tip now 4249; headers held 57
+PASS | mined   | relay: YOLO header 4250 | tx 8b44e6e003c1, 2430 bytes, block 4347 | relay tip now 4250; headers held 58
+PASS | mined   | relay: YOLO header 4251 | tx 2eaaaaf7fe4b, 2464 bytes, block 4349 | relay tip now 4251; headers held 59
+PASS | mined   | relay: YOLO header 4252 | tx f9739c61efb2, 2464 bytes, block 4352 | relay tip now 4252; headers held 60
+PASS | mined   | relay: YOLO header 4253 | tx 8711fda69ae2, 2328 bytes, block 4354 | relay tip now 4253; headers held 61
+PASS | mined   | relay: YOLO header 4254 | tx 473ea99a2482, 2362 bytes, block 4356 | relay tip now 4254; headers held 62
+PASS | mined   | relay: YOLO header 4255 | tx 6d5ba5ebb5b8, 2430 bytes, block 4358 | relay tip now 4255; headers held 63
+PASS | mined   | relay: YOLO header 4256 | tx 0caf8ef7c7be, 2396 bytes, block 4360 | relay tip now 4256; headers held 64
+PASS | mined   | relay: YOLO header 4257 | tx e2c22e10e044, 2464 bytes, block 4362 | relay tip now 4257; headers held 65
+PASS | mined   | relay: YOLO header 4258 | tx 6589f39fb425, 2396 bytes, block 4364 | relay tip now 4258; headers held 66
+PASS | mined   | relay: YOLO header 4259 | tx 80ef575bfc26, 2362 bytes, block 4366 | relay tip now 4259; headers held 67
+PASS | mined   | RELEASE 4 YOLO from the Vault | tx 72f004e24569, 6269 bytes, block 4368 | amount 4000000000; header 4252 on best chain: true; relay tip 4259
+PASS | refused | RELEASE the same return a second time | node would not sign: Malformed request: None.get
+PASS | books   | Vault holds 6.0 locked YOLO; wYOLO outside the Pool: 6.0

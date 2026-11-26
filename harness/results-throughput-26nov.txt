@@ -1,0 +1,4 @@
+RESULT | 8 chained relay updates sent from block 4462; mined as: block 4463: 2 updates; block 4464: 6 updates
+RESULT | relay tip now 4267, chain at 4464, relay is 197 blocks behind (was 203)
+RESULT | 60 chained relay updates sent from block 4466; mined as: block 4468: 35 updates; block 4469: 11 updates; block 4470: 2 updates; block 4471: 9 updates; block 4472: 3 updates
+RESULT | relay tip now 4327, chain at 4472, relay is 145 blocks behind (was 199)
