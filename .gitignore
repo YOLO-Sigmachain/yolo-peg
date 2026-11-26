@@ -1,0 +1,8 @@
+.bsp/
+.scala-build/
+.metals/
+*.jar
+*.log
+run-state*.json
+mainnet-state.json
+spec.json
