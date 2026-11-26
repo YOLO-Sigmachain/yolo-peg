@@ -37,8 +37,16 @@ The Relay E files are stand-ins built from Relay Y with YOLO's proof-of-work inp
 | `BATCH-RELAY.md` | Batch relays: cases, and cost and size by batch size and relay age |
 | `RELAYER-SKETCH.md` | Design sketch of a long-running relayer program. No code |
 
+## Test results
+
+| File | What |
+|---|---|
+| `results/harness.txt` | Every harness case, PASS or FAIL: relays (forks, bad work, difficulty bounds), Vault and Pool (double claims, cap, pause), batch relays, and batch cost and size tables |
+| `results/chain.txt` | Runs on a private YOLO test chain: first run, a full round trip, relay throughput, batch relays. That chain is not public, so its transaction ids cannot be looked up |
+| `results/mainnet.txt` | A full round trip between Ergo mainnet and the YOLO test chain, with a test token in place of wYOLO. The Ergo transaction ids can be checked on any Ergo explorer |
+
 ## Harness
 
-`harness/` holds the Scala test harnesses (sigmastate interpreter, no chain) and the Python drivers used for the chain runs. Each harness file's first lines give its run command. Header files (`*-headers-*.txt`) are real Ergo and YOLO headers; `results-*.txt` are the outputs of the recorded runs.
+`harness/` holds the Scala test harnesses (sigmastate interpreter, no chain) and the Python drivers used for the chain runs. Each harness file's first lines give its run command. The header files (`*-headers-*.txt`) are real Ergo and YOLO headers.
 
 The chain drivers expect a local node and read keys from local files named in the scripts; adjust those paths before running them.

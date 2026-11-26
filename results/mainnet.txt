@@ -1,3 +1,7 @@
+==============================================================================
+Round trip between Ergo mainnet and the YOLO test chain
+==============================================================================
+
 --- mainnet run at Ergo block 1925285, YOLO block 4782 ---
 PASS | mined   | mint RelayY2-test: 1 unit(s), token 0022438850f8, block 4784
 PASS | mined   | mint VaultD-test: 1 unit(s), token 00855cd5f683, block 4786
