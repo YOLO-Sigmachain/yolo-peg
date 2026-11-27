@@ -1,8 +1,8 @@
 # yolo-peg
 
-Draft contracts for a trustless peg between YOLO and Ergo. YOLO locked in a Vault on YOLO is paid out as wYOLO from a Pool on Ergo, and wYOLO returned to the Pool releases YOLO from the Vault. Each side checks the other through a header relay, a box that records the other chain's block headers and their proof of work. No signer or federation decides a transfer. Two of three keys can pause payouts for a limited time and nothing else.
+Draft contracts for a trustless peg between YOLO and Ergo. YOLO locked in a Vault on YOLO is paid out as wYOLO from a Pool on Ergo, and wYOLO returned to the Pool releases YOLO from the Vault. Each side checks the other through a header relay, a box that records the other chain's block headers and their proof of work. No signer or federation decides a transfer. Two of three keys can pause payouts for a limited time and nothing else; the pause is a box of its own (`pause_v0.es`) that the Vault and the Pool read.
 
-Status: drafts, version 0. Not audited. Every constant that names an NFT or a signer key is a placeholder (zero ids, one repeated key) until deployment.
+Status: drafts, version 0. The contracts went through the EKB two-pass contract audit on 27 November 2026 and were changed in response; that is one auditor's tool-assisted review, not an independent engagement, and the changed contracts have been compiled but not run (see Before deployment). Every constant that names an NFT or a signer key is a placeholder (zero ids, one repeated key) until deployment.
 
 ## Contracts
 
@@ -29,6 +29,39 @@ scala-cli --power run --server=false --offline Compile6.scala -- --network=testn
 ```
 
 The Relay E files are stand-ins built from Relay Y with YOLO's proof-of-work input (height / 4) and 64-block difficulty period, so the Pool could be tested end to end. A purpose-built Relay E can replace them; the Pool reads only the relay's NFT and registers R4, R5 and R8.
+
+## Before deployment
+
+The contracts do not check any of the following. Each has to be done, and shown to be done, before a box holds value.
+
+**Constants to set**
+
+| Constant | Where | Set to |
+|---|---|---|
+| `RELAY_NFT`, `POOL_NFT`, `VAULT_NFT`, `PAUSE_NFT` | Vault, Pool, `relay_read_v0.es` | Real token ids, each minted in exactly one unit, all different. They are zero now, and the equal zero ids compile to one shared constant, so substitute them in the source, not in a compiled tree. |
+| `SIGNER_1` to `SIGNER_3` | `pause_v0.es` | Three different keys. The placeholder is one public test key three times (its private key is 1); two equal keys would let one signer pass. |
+| `MAX_PAUSE_BLOCKS` | `pause_v0.es` | `20160L` for the box on YOLO, `5040L` for the box on Ergo: one week on each. The file does not compile until it is given, for example `Compile6.scala -- pause_v0.es MAX_PAUSE_BLOCKS=20160L`. |
+| `MIN_DIFF` | Vault, Pool, `relay_read_v0.es`, four relays | A fraction of the other chain's difficulty at the relay's first header. It is 0 now, which switches off the burial floor and the reward floor. Too high a value delays every payout. |
+| `LIMIT` | Vault, Pool | The same amount in both (20,088 YOLO a window). |
+| `REWARD` | relays | The reward size; 0.01 is a placeholder. |
+
+**Start state**
+
+- The Vault and the Pool start with empty trees in R4 and R5, R6 at 0 and R7 as (the creation height, 0). Any row already in a tree is a claim someone can collect.
+- The Pool holds the whole wYOLO supply. Mint the Pool NFT straight into the Pool box, or start Relay Y after the Pool box exists: the Vault accepts any box that ever held the Pool NFT in a state the relay covers.
+- Each relay starts with one real header of the other chain and no other row. Publish the header and a way to check the creation box against it.
+- Each pause box starts with R4 at 0, no register above R4, and at least 1 coin. Each Relay E box starts with more than its 5 ERG floor.
+
+**What the design assumes**
+
+- Most of the hashrate of the chain being read is honest. A relay checks a header's proof of work, not that its block is valid, so a majority can make a relay accept a false state and collect one window cap per window. The Pool reads YOLO, the smaller chain, so that side is the cheaper one to attack.
+- An honest party keeps each relay at the other chain's tip. If nobody does, a minority of the hashrate is enough, given time. The relay reward stops at the box's floor, so someone has to be responsible for this.
+- The signers can set a pause within one window (a day). A pause is the only brake; setting it to -1 removes it for good.
+- A relay follows the difficulty rule only as a band (unchanged inside a period, between half and one and a half times at a boundary). If either chain changes its rule or header format, the relay stops and cannot be replaced: the Vault and the Pool name their relay by a fixed NFT.
+
+**Keeping the boxes alive**
+
+Storage rent falls due on a box left unspent for 1,051,200 blocks, one year on YOLO and four on Ergo. The Vault, the Pool and the relays restart that clock on every use. A pause box is rarely spent: anyone may refresh it once it is more than 525,600 blocks old, and if it were ever lost to rent no release or claim could pass again.
 
 ## Test results
 
