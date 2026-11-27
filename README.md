@@ -19,23 +19,13 @@ Each `.es` file opens with notes on what its box holds and how each transaction 
 | `relay_e_mainnet_v0.es` | Ergo | Relay E stand-in with reward 0 and a 0.01 ERG floor, as deployed for the mainnet test run | 680 | `57a3058640fe0df8b3178c6a7de68a8972e45b60a4e3de6e9b96b81d4f93d897` |
 | `relay_read_v0.es` | either | The reading pattern on its own: a header is final on a relay, and a box was in that header's state | 222 | `58f010bdbdeae2164ba51e35f8b30f52c9e26e9f8f15d6cfd42c7ac9aa5d2827` |
 
-Tree sizes and hashes are for ErgoTree version 3, compiled by a node's `/script/p2sAddress`. The `relay_e_mainnet_v0.es` hash equals the script of the Relay E box created on Ergo mainnet in `MAINNET-RUN-RECORD.md`. `Compile6.scala` compiles a file with Sigma 6.0 methods switched on:
+Tree sizes and hashes are for ErgoTree version 3, compiled by a node's `/script/p2sAddress`. The `relay_e_mainnet_v0.es` hash equals the script of the Relay E box created on Ergo mainnet in the run recorded in `results/mainnet.txt`. `Compile6.scala` compiles a file with Sigma 6.0 methods switched on:
 
 ```
 scala-cli --power run --server=false --offline Compile6.scala -- --network=testnet relay_y_v0.es
 ```
 
 The Relay E files are stand-ins built from Relay Y with YOLO's proof-of-work input (height / 4) and 64-block difficulty period, so the Pool could be tested end to end. A purpose-built Relay E can replace them; the Pool reads only the relay's NFT and registers R4, R5, R6 and R8.
-
-## Records and notes
-
-| File | What |
-|---|---|
-| `START-UP.md` | How the four boxes are created, and what anyone can check afterwards |
-| `TEST-CHAIN-RECORD.md` | Runs on a private YOLO test chain, with transaction ids |
-| `MAINNET-RUN-PLAN.md`, `MAINNET-RUN-RECORD.md` | A full round trip between Ergo mainnet and the YOLO test chain, with a test token in place of wYOLO; every transaction id |
-| `BATCH-RELAY.md` | Batch relays: cases, and cost and size by batch size and relay age |
-| `RELAYER-SKETCH.md` | Design sketch of a long-running relayer program. No code |
 
 ## Test results
 
