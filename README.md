@@ -12,10 +12,10 @@ Each `.es` file opens with notes on what its box holds and how each transaction 
 |---|---|---|---|---|
 | `vault_v0.es` | YOLO | The Vault: holds all locked YOLO. Lock, release, pause | 1068 | `01bd3d8a9ad30fc03cf075fae02e9345aeba75ad9b84bedebc1fc50f161e7eb5` |
 | `pool_v0.es` | Ergo | The Pool: holds all wYOLO not in circulation. Return, claim, pause | 1175 | `56200af663a8032d01f98b66cac41c213516341a29e34f19875d943811e74cc9` |
-| `relay_y_v0.es` | YOLO | Relay Y: records Ergo headers, one per transaction | 565 | `f27d34297079ba806f55a3194983f9e0dddde5dd1202c566c8819553f6bdf6b5` |
-| `relay_y_batch_v0.es` | YOLO | Relay Y taking N headers per transaction | 845 | `c177b16b6fdde63005f1961b6d0262b40d41d3ac152420c4556bc906d96bba21` |
-| `relay_e_v0.es` | Ergo | Relay E stand-in: records YOLO headers, one per transaction | 692 | `dc7ddfc050e050eb31112b72b6d91deb3d5661e9ae8915767bcd969bb84a22f1` |
-| `relay_e_batch_v0.es` | Ergo | Relay E stand-in taking N headers per transaction | 976 | `004c3f26aeede75ee5a6e9ab77d575c8fb477cc0e5d0e13d5f9f71e912f8efd8` |
+| `relay_y_v0.es` | YOLO | Relay Y: records Ergo headers, one per transaction | 577 | `223dd654af14113078faba4021db85fc95e78448ec429873914d8e13c1771d70` |
+| `relay_y_batch_v0.es` | YOLO | Relay Y taking N headers per transaction | 857 | `965df7a90b51eb4edd9759bc11ffa8a3e6491802a7b3583aed2b31fc981233d5` |
+| `relay_e_v0.es` | Ergo | Relay E stand-in: records YOLO headers, one per transaction | 704 | `7ebb70e861a00c837ea3d91257554e9be6f8afa621d6d9799999722db1def767` |
+| `relay_e_batch_v0.es` | Ergo | Relay E stand-in taking N headers per transaction | 988 | `734ba61b7d1af49ef42e6c80802332b9b82d728834d9e2eb620aea9021ac3076` |
 | `relay_e_mainnet_v0.es` | Ergo | Relay E stand-in with reward 0 and a 0.01 ERG floor, as deployed for the mainnet test run | 680 | `57a3058640fe0df8b3178c6a7de68a8972e45b60a4e3de6e9b96b81d4f93d897` |
 | `relay_read_v0.es` | either | The reading pattern on its own: a header is final on a relay, and a box was in that header's state | 222 | `58f010bdbdeae2164ba51e35f8b30f52c9e26e9f8f15d6cfd42c7ac9aa5d2827` |
 
@@ -34,6 +34,8 @@ The Relay E files are stand-ins built from Relay Y with YOLO's proof-of-work inp
 | `results/harness.txt` | Every harness case, PASS or FAIL: relays (forks, bad work, difficulty bounds), Vault and Pool (double claims, cap, pause), batch relays, and batch cost and size tables |
 | `results/chain.txt` | Runs on a private YOLO test chain: first run, a full round trip, relay throughput, batch relays. That chain is not public, so its transaction ids cannot be looked up |
 | `results/mainnet.txt` | A full round trip between Ergo mainnet and the YOLO test chain, with a test token in place of wYOLO. The Ergo transaction ids can be checked on any Ergo explorer |
+
+The chain and mainnet runs, and the last two tables in `results/harness.txt`, used the relays as they were before one check was added: a submitted chain tree must now have the same value length setting as the relay's own, as well as the same digest, flags and key length. `relay_e_mainnet_v0.es` is kept as deployed, without that check.
 
 ## Harness
 

@@ -115,8 +115,9 @@
 
   // 4. Record the header: extend the parent's chain tree, and add a row to the
   //    all-headers tree. The tree in context 4 must be the parent's (its digest is the
-  //    one in the parent's row) with R4's flags and key length. The bytes in context 7
-  //    need only decode to the parent's cumulative work plus this header's difficulty.
+  //    one in the parent's row) with R4's flags, key length and value length. The bytes
+  //    in context 7 need only decode to the parent's cumulative work plus this header's
+  //    difficulty.
   val cumWork       = parentCumWork + diff
   val cumWorkBytes  = getVar[Coll[Byte]](7).get
   val heightBytes   = longToByteArray(hdr.height.toLong)
@@ -128,6 +129,7 @@
   val recordOk = parentChain.digest == parentChainDigest &&
                  parentChain.enabledOperations == bestChain.enabledOperations &&
                  parentChain.keyLength == bestChain.keyLength &&
+                 parentChain.valueLengthOpt == bestChain.valueLengthOpt &&
                  byteArrayToBigInt(cumWorkBytes) == cumWork &&
                  out.R5[AvlTree].get == newAllHeaders
 

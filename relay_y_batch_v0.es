@@ -88,7 +88,7 @@
 
   // The parent of header 0 is a header this relay already holds, not too far below the tip.
   // The tree given in variable 4 must be that parent's chain tree: its digest is the one in
-  // the parent's R5 row, and its enabled operations and key length are R4's.
+  // the parent's R5 row, and its enabled operations, key length and value length are R4's.
   val parentData        = allHeaders.get(hdrs(0).parentId, getVar[Coll[Byte]](3).get).get
   val parentHeight      = byteArrayToLong(parentData.slice(0, 8))
   val parentNbits       = byteArrayToLong(parentData.slice(8, 16))
@@ -97,6 +97,7 @@
                 parentChain.digest == parentData.slice(16, 49) &&
                 parentChain.enabledOperations == bestChain.enabledOperations &&
                 parentChain.keyLength == bestChain.keyLength &&
+                parentChain.valueLengthOpt == bestChain.valueLengthOpt &&
                 parentHeight + PARENT_DEPTH >= tipHeight.toLong
 
   // Every header in the batch, against the one before it (header 0 against the parent).

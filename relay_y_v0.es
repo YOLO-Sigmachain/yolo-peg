@@ -114,11 +114,12 @@
   val newAllHeaders = allHeaders.insert(Coll(allRow), getVar[Coll[Byte]](6).get).get
 
   // The supplied tree must be the parent's own chain tree: its digest is the one in the
-  // parent's row, and its flags and key length match R4's. Of the cumulative work bytes,
-  // only the number they decode to is checked.
+  // parent's row, and its flags, key length and value length match R4's. Of the cumulative
+  // work bytes, only the number they decode to is checked.
   val recordOk = parentChain.digest == parentChainDigest &&
                  parentChain.enabledOperations == bestChain.enabledOperations &&
                  parentChain.keyLength == bestChain.keyLength &&
+                 parentChain.valueLengthOpt == bestChain.valueLengthOpt &&
                  byteArrayToBigInt(cumWorkBytes) == cumWork &&
                  out.R5[AvlTree].get == newAllHeaders
 

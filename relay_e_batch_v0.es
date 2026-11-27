@@ -46,7 +46,7 @@
   //                8 N chain-tree digests: digest i is the tree after header i.
   //   Checked here: N is at least 1 and variables 5, 7 and 8 hold N entries each; header
   //   0's parent is in R5 and at most PARENT_DEPTH below the tip height; the given parent
-  //   tree has the parent's digest and R4's flags and key length; every header hashes to
+  //   tree has the parent's digest and R4's flags, key and value length; every header hashes to
   //   its id, passes YOLO's proof of work, is the child of the header before it at one
   //   height above, keeps the difficulty bound, and has the work and digest given for
   //   it; R5 gains exactly the N rows; R4 and R6 to R8 move to the last header if its
@@ -86,8 +86,8 @@
   val ids         = hbs.map({ (b: Coll[Byte]) => blake2b256(b) })
 
   // The parent of header 0 is a header this box already holds, not too far below the tip.
-  // The given parent tree must have the digest stored in the parent's row, and R4's flags
-  // and key length: the digest alone does not fix which operations a tree allows.
+  // The given parent tree must have the digest stored in the parent's row, and R4's flags,
+  // key length and value length: the digest alone does not fix a tree's settings.
   val parentData        = allHeaders.get(hdrs(0).parentId, getVar[Coll[Byte]](3).get).get
   val parentHeight      = byteArrayToLong(parentData.slice(0, 8))
   val parentNbits       = byteArrayToLong(parentData.slice(8, 16))
@@ -96,6 +96,7 @@
                 parentChain.digest == parentData.slice(16, 49) &&
                 parentChain.enabledOperations == bestChain.enabledOperations &&
                 parentChain.keyLength == bestChain.keyLength &&
+                parentChain.valueLengthOpt == bestChain.valueLengthOpt &&
                 parentHeight + PARENT_DEPTH >= tipHeight.toLong
 
   // Every header in the batch, against the one before it (header 0 against the parent).
