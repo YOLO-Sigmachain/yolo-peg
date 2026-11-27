@@ -33,7 +33,7 @@
   //   Checked here: the data input carries RELAY_NFT; the header parses and its id is
   //   the hash of the bytes given; the id is in the relay's best-chain tree; the relay's
   //   tip work exceeds the header's cumulative work by at least DEPTH times the header's
-  //   own difficulty; the header's state tree maps the box's id to exactly the bytes
+  //   own difficulty, or DEPTH times MIN_DIFF if that is more; the header's state tree maps the box's id to exactly the bytes
   //   given; and the script of that box hashes to SOURCE_HASH.
   //
   // Nuance: the script proves the box existed; it does not read the box's contents.
@@ -46,8 +46,13 @@
   // SOURCE_HASH: blake2b256 of the script the proven box must be under.
   val RELAY_NFT   = fromBase16("0000000000000000000000000000000000000000000000000000000000000000")
   val SOURCE_HASH = fromBase16("0000000000000000000000000000000000000000000000000000000000000000")
-  // Blocks of the header's own difficulty that must be on top of it.
+  // Blocks of the header's own difficulty (or of MIN_DIFF, if that is more) that must be
+  // on top of it.
   val DEPTH       = 30
+  // The least difficulty DEPTH is counted at. A header below it still needs DEPTH times
+  // this much work on top. 0 is a placeholder with no effect; set it at deployment to a
+  // fraction of the other chain's difficulty at the relay's first header.
+  val MIN_DIFF    = bigInt("0")
 
   // 1. The data input is the relay, known by its token.
   val relay   = CONTEXT.dataInputs(0)
@@ -63,10 +68,12 @@
   val onBest = hdr.id == id && best.get(id, getVar[Coll[Byte]](2).get).isDefined
 
   // 3. Enough work sits on top of it. Depth is counted in work at the header's own
-  //    difficulty, so a run of cheap low-difficulty blocks cannot stand in for it.
+  //    difficulty, or at MIN_DIFF if that is more, so a run of cheap low-difficulty
+  //    blocks cannot stand in for it.
   val row     = all.get(id, getVar[Coll[Byte]](3).get).get
   val cumWork = byteArrayToBigInt(row.slice(49, row.size))
-  val buried  = tipWork - cumWork >= Global.decodeNbits(hdr.nBits) * DEPTH.toBigInt
+  val hDiff   = Global.decodeNbits(hdr.nBits)
+  val buried  = tipWork - cumWork >= (if (hDiff > MIN_DIFF) hDiff else MIN_DIFF) * DEPTH.toBigInt
 
   // 4. The box existed, unspent, in the other chain's state after that block. The state
   //    tree maps a box id to the box's bytes, so the lookup is exact: nothing has to be

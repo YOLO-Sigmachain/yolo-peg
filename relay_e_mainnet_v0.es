@@ -3,6 +3,9 @@
   // relay_e_mainnet_v0.es — YOLO's block headers, recorded on Ergo
   //////////////////////////////////////////////////////////
   // Author: cannonQ (2026)
+  // This file no longer matches the box created on Ergo mainnet in the test run of
+  // results/mainnet.txt. It now has the checks of relay_e_v0.es with REWARD 0 and no
+  // MIN_DIFF, and it also requires the successor to hold at least FLOOR.
   // Based on kushti's Bitcoin relay, BtcRelay.es in ross-weir/ergohack-sidechain (CC0).
   //
   // A box on Ergo that keeps a record of YOLO block headers, so that a contract on Ergo
@@ -15,7 +18,10 @@
   // Box:
   //   value          nanoERG. May fall by REWARD on a header that moves the tip, and only
   //                  if the box keeps at least FLOOR; otherwise it may not fall. REWARD is
-  //                  0, so the value never falls. Anyone may add to it.
+  //                  0, so the value never falls. Anyone may add to it. The
+  //                  successor must hold at least FLOOR, which is sized to cover
+  //                  Ergo's storage rent, so a box created with less has to be
+  //                  topped up by whoever submits the next header.
   //   tokens         carried unchanged. pool_v0.es recognises this box by tokens(0) being
   //                  its RELAY_NFT; this script does not check it.
   //   R4 AvlTree     best chain: header id -> height (8 bytes), for the headers on the
@@ -23,7 +29,7 @@
   //   R5 AvlTree     all headers, on every branch: header id -> height (8) ++ nBits (8)
   //                  ++ digest of that header's chain tree (33) ++ cumulative work.
   //                  pool_v0.es reads bytes 49 onward as the header's cumulative work.
-  //   R6 Int         tip height. pool_v0.es sizes its claim cap from it.
+  //   R6 Int         tip height.
   //   R7 Coll[Byte]  tip id.
   //   R8 BigInt      tip cumulative work: the sum of the difficulties of the headers on
   //                  the tip's branch. pool_v0.es subtracts a header's own from it.
@@ -37,12 +43,12 @@
   //                that tree, 6 proof for inserting its row into R5, 7 its cumulative
   //                work as bytes. Variable 2 is not read.
   //   Checked here: the header's id is the hash of its bytes and its proof of work meets
-  //   its own nBits; height / 4 is below 614,400; its height is one above the parent's,
-  //   and the parent is at most PARENT_DEPTH below the tip; nBits is unchanged inside a
+  //   its own nBits; its height is one above the parent's, however far below the tip
+  //   the parent is; nBits is unchanged inside a
   //   difficulty period and moves within the bound after one; the given tree is the
   //   parent's chain tree; R5 gains exactly the new row; the tip fields move to this
   //   header on strictly more work and are otherwise unchanged; same script and tokens;
-  //   creation height within FRESH blocks of HEIGHT.
+  //   value not reduced and at least FLOOR; creation height within FRESH blocks of HEIGHT.
   //
   // Nuance: each header's chain tree is its parent's plus itself, so it holds exactly
   // that header's branch. Only the tip's tree sits in R4; every other branch is kept as
@@ -52,9 +58,27 @@
   //////////////////////////////////////////////////////////
 
   val EPOCH        = 64L    // YOLO's difficulty period, in blocks
-  val PARENT_DEPTH = 720L   // a parent may be at most this far below the tip
   val REWARD       = 0L            // nanoERG the box may give up per tip move
-  val FLOOR        = 10000000L     // 0.01 ERG, the least the box may keep after a reward
+  // 5 ERG, the least the successor may hold: storage rent on a box of this size is
+  // about 2 ERG for each four years it is left unspent.
+  val FLOOR        = 5000000000L
+  // Autolykos2's table size N for each step of its schedule, as the YOLO node computes
+  // it (AutolykosPowScheme.calcN): 2^26 while height / 4 is below 614,400, then 5% more
+  // (N / 100 * 105) at 614,400 and at every 51,200 after it, up to 4,198,400. Entry 0 is
+  // 2^26 and entry 71, the last, is 2,143,944,600.
+  val N_TABLE = Coll(
+    67108864, 70464240, 73987410, 77686770, 81571035, 85649550,
+    89931975, 94428495, 99149820, 104107290, 109312560, 114778125,
+    120517005, 126542850, 132869940, 139513395, 146488965, 153813345,
+    161503965, 169579095, 178057950, 186960795, 196308735, 206124135,
+    216430305, 227251815, 238614390, 250545015, 263072250, 276225810,
+    290037090, 304538850, 319765740, 335753985, 352541595, 370168575,
+    388676925, 408110745, 428516235, 449942010, 472439100, 496061055,
+    520864050, 546907200, 574252560, 602965125, 633113355, 664768965,
+    698007345, 732907665, 769552980, 808030545, 848432025, 890853600,
+    935396280, 982166010, 1031274300, 1082838015, 1136979900, 1193828895,
+    1253520240, 1316196210, 1382006010, 1451106300, 1523661615, 1599844680,
+    1679836830, 1763828640, 1852020030, 1944621000, 2041852050, 2143944600)
   val FRESH        = 80            // how far the successor's creation height may lag
 
   val bestChain  = SELF.R4[AvlTree].get
@@ -75,13 +99,12 @@
   // The message is the header without its last 41 bytes, the 33-byte key and 8-byte nonce.
   val msg      = blake2b256(hb.slice(0, hb.size - 41))
   // powHit arguments: k = 32, the message, the nonce (last 8 bytes), height / 4 as 4
-  // bytes, and the table size N fixed at 2^26 (67,108,864).
-  val hit      = Global.powHit(32, msg, hb.slice(hb.size - 8, hb.size), longToByteArray(ph.toLong).slice(4, 8), 67108864)
-  // q is the order of the secp256k1 group; the hit must be at most q / difficulty.
+  // bytes, and the table size N, read from N_TABLE at the step height / 4 has reached.
+  val nStep    = if (ph < 614400) 0 else ((if (ph < 4198400) ph else 4198400) - 614400) / 51200 + 1
+  val hit      = Global.powHit(32, msg, hb.slice(hb.size - 8, hb.size), longToByteArray(ph.toLong).slice(4, 8), N_TABLE(nStep))
+  // q is the order of the secp256k1 group; the hit must be below q / difficulty.
   val q        = unsignedBigInt("115792089237316195423570985008687907852837564279074904382605163141518161494337")
-  // ph < 614400 keeps the relay to the heights where N is still 2^26; any header at
-  // height / 4 of 614,400 or more is refused.
-  val validPow = hdr.id == id && ph < 614400 && hit <= q / Global.decodeNbits(hdr.nBits).toUnsigned
+  val validPow = hdr.id == id && hit < q / Global.decodeNbits(hdr.nBits).toUnsigned
   val diff     = Global.decodeNbits(hdr.nBits)       // difficulty, used as this header's work
 
   // 2. The parent is a header this relay already holds: its row in R5 gives its height,
@@ -93,9 +116,12 @@
   val parentCumWork     = byteArrayToBigInt(parentData.slice(49, parentData.size))
   val parentDiff        = Global.decodeNbits(parentNbits)
 
-  // One block above the parent, and the parent no more than PARENT_DEPTH below the tip,
-  // so a branch that far behind can no longer be extended.
-  val heightOk = hdr.height.toLong == parentHeight + 1L && parentHeight + PARENT_DEPTH >= tipHeight.toLong
+  // One block above the parent.
+  // There is no limit on how far below the tip a parent may be. A header on an old
+  // branch still needs real proof of work, is recorded in R5 only, and moves the tip
+  // only if its branch has strictly more work. A limit of any size would let a fork
+  // that got that far ahead shut the heavier chain out for good.
+  val heightOk = hdr.height.toLong == parentHeight + 1L
 
   // 3. Difficulty bound. Inside a period the difficulty may not change. On the block after
   //    a period boundary (a parent height that is a multiple of EPOCH) it may rise to at
@@ -110,7 +136,7 @@
 
   // 4. Record the header: extend the parent's chain tree, and add a row to the
   //    all-headers tree. The supplied tree must match the digest in the parent's row and
-  //    have the same flags and key length as R4. Inserting an id already in R5 fails, so
+  //    have the same flags, key length and value length as R4. Inserting an id already in R5 fails, so
   //    no header is recorded twice.
   val cumWork       = parentCumWork + diff
   val cumWorkBytes  = getVar[Coll[Byte]](7).get
@@ -123,6 +149,7 @@
   val recordOk = parentChain.digest == parentChainDigest &&
                  parentChain.enabledOperations == bestChain.enabledOperations &&
                  parentChain.keyLength == bestChain.keyLength &&
+                 parentChain.valueLengthOpt == bestChain.valueLengthOpt &&
                  byteArrayToBigInt(cumWorkBytes) == cumWork &&
                  out.R5[AvlTree].get == newAllHeaders
 
@@ -140,14 +167,15 @@
   }
 
   // 6. The box stays itself: same script, same tokens. Its value may drop by one reward,
-  //    and only when this header moves the tip and the box keeps at least FLOOR. Anyone
+  //    and only when this header moves the tip and the box keeps at least FLOOR; the
+  //    successor must hold at least FLOOR in every case. Anyone
   //    may add value while submitting. The creation height must be recent, so every
   //    update restarts the storage-rent clock and nobody can keep the box looking old
   //    so that rent falls due.
   val reward = if (cumWork > tipWork && SELF.value - REWARD >= FLOOR) REWARD else 0L
   val selfOk = out.propositionBytes == SELF.propositionBytes &&
                out.tokens == SELF.tokens &&
-               out.value >= SELF.value - reward &&
+               out.value >= SELF.value - reward && out.value >= FLOOR &&
                out.creationInfo._1 >= HEIGHT - FRESH
 
   sigmaProp(validPow && heightOk && diffOk && recordOk && tipOk && selfOk)

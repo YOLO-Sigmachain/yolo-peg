@@ -49,7 +49,7 @@
   //                8 Coll[Coll[Byte]] the N chain-tree digests, header i's after
   //                  its insert. Variable 2 is not used.
   //   Checked here: N is at least 1 and variables 5, 7 and 8 each hold N entries;
-  //   header 0's parent is in R5, at most PARENT_DEPTH below the tip's height, and
+  //   header 0's parent is in R5, however far below the tip it is, and
   //   variable 4 has that parent's recorded digest and R4's settings; each header
   //   hashes to its id, passes Ergo's proof-of-work check, has the one before it as
   //   parent and is one higher, keeps its difficulty in bounds, and has its given work
@@ -65,9 +65,13 @@
   //////////////////////////////////////////////////////////
 
   val EPOCH        = 128L   // Ergo's difficulty epoch, in blocks
-  val PARENT_DEPTH = 720L   // header 0's parent may be at most this far below the tip's height
   val REWARD       = 10000000L     // 0.01 YOLO, paid at most once per tip-moving transaction
   val FLOOR        = 1000000000L   // 1 YOLO; no reward is paid if it would leave less than this
+  // No reward is paid for a header whose difficulty is below this, so a fork that has
+  // walked its difficulty down cannot empty the box with cheap headers. 0 is a
+  // placeholder with no effect; set it at deployment to a fraction of the difficulty at
+  // the first header.
+  val MIN_DIFF     = bigInt("0")
   val FRESH        = 80     // the successor's creation height may be at most this far below HEIGHT
 
   val bestChain  = SELF.R4[AvlTree].get
@@ -86,7 +90,11 @@
   val hdrs        = hbs.map({ (b: Coll[Byte]) => Global.deserializeTo[Header](b) })
   val ids         = hbs.map({ (b: Coll[Byte]) => blake2b256(b) })
 
-  // The parent of header 0 is a header this relay already holds, not too far below the tip.
+  // The parent of header 0 is a header this relay already holds.
+  // There is no limit on how far below the tip a parent may be. A header on an old
+  // branch still needs real proof of work, is recorded in R5 only, and moves the tip
+  // only if its branch has strictly more work. A limit of any size would let a fork
+  // that got that far ahead shut the heavier chain out for good.
   // The tree given in variable 4 must be that parent's chain tree: its digest is the one in
   // the parent's R5 row, and its enabled operations, key length and value length are R4's.
   val parentData        = allHeaders.get(hdrs(0).parentId, getVar[Coll[Byte]](3).get).get
@@ -97,8 +105,7 @@
                 parentChain.digest == parentData.slice(16, 49) &&
                 parentChain.enabledOperations == bestChain.enabledOperations &&
                 parentChain.keyLength == bestChain.keyLength &&
-                parentChain.valueLengthOpt == bestChain.valueLengthOpt &&
-                parentHeight + PARENT_DEPTH >= tipHeight.toLong
+                parentChain.valueLengthOpt == bestChain.valueLengthOpt
 
   // Every header in the batch, against the one before it (header 0 against the parent).
   // For header 0 the parent-id test below compares its parent id with itself; its link
@@ -152,9 +159,10 @@
   }
 
   // The box stays itself: same script, same tokens. Its value may drop by one REWARD,
-  // only when the tip moves and the value stays at or above FLOOR. The creation height
+  // only when the tip moves, the last header's difficulty is at least MIN_DIFF and the
+  // value stays at or above FLOOR. The creation height
   // must be recent, so every update restarts the storage-rent clock.
-  val reward = if (moved && SELF.value - REWARD >= FLOOR) REWARD else 0L
+  val reward = if (moved && Global.decodeNbits(last.nBits) >= MIN_DIFF && SELF.value - REWARD >= FLOOR) REWARD else 0L
   val selfOk = out.propositionBytes == SELF.propositionBytes && out.tokens == SELF.tokens &&
                out.value >= SELF.value - reward && out.creationInfo._1 >= HEIGHT - FRESH
 

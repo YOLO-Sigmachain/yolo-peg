@@ -42,7 +42,7 @@
   //                cumulative work as bytes. Variable 2 is not read.
   //   Checked here: the header's id is the blake2b256 of its bytes and its proof of
   //   work is valid; its parent has a row in R5, its height is the parent's plus one,
-  //   and the parent is at most PARENT_DEPTH below the tip; its difficulty keeps to the
+  //   however far below the tip the parent is; its difficulty keeps to the
   //   bound in step 3; the successor's R5 is R5 plus the new row; if the new cumulative
   //   work beats R8, R4 becomes the header's chain tree and R6 to R8 its height, id and
   //   work, otherwise R4 and R6 to R8 are unchanged; same script and tokens, value no
@@ -55,13 +55,17 @@
   //////////////////////////////////////////////////////////
 
   val EPOCH        = 128L   // the length of Ergo's difficulty epoch, in blocks
-  val PARENT_DEPTH = 720L   // a parent may be at most this many blocks below the tip's height
   // REWARD: 0.01 YOLO, paid to whoever moves the tip. The value is a placeholder, set when the
   // contract is deployed.
   // FLOOR: 1 YOLO. The reward is never paid if it would take the box below this, so the box
   // always keeps value of its own to cover storage rent.
   val REWARD       = 10000000L
   val FLOOR        = 1000000000L
+  // No reward is paid for a header whose difficulty is below this, so a fork that has
+  // walked its difficulty down cannot empty the box with cheap headers. 0 is a
+  // placeholder with no effect; set it at deployment to a fraction of the difficulty at
+  // the first header.
+  val MIN_DIFF     = bigInt("0")
   val FRESH        = 80            // successor's creation height: within this many blocks of now
 
   val bestChain  = SELF.R4[AvlTree].get
@@ -88,9 +92,12 @@
   val parentCumWork     = byteArrayToBigInt(parentData.slice(49, parentData.size))
   val parentDiff        = Global.decodeNbits(parentNbits)
 
-  // One above the parent, and the parent no more than PARENT_DEPTH below the tip's height,
-  // so a fork can only branch off near the tip.
-  val heightOk = hdr.height.toLong == parentHeight + 1L && parentHeight + PARENT_DEPTH >= tipHeight.toLong
+  // One above the parent.
+  // There is no limit on how far below the tip a parent may be. A header on an old
+  // branch still needs real proof of work, is recorded in R5 only, and moves the tip
+  // only if its branch has strictly more work. A limit of any size would let a fork
+  // that got that far ahead shut the heavier chain out for good.
+  val heightOk = hdr.height.toLong == parentHeight + 1L
 
   // 3. Difficulty bound. Unless the parent's height is a multiple of EPOCH, nBits must equal
   //    the parent's. On the header after such a parent, the difficulty may be at most 1.5
@@ -137,11 +144,12 @@
   }
 
   // 6. The box stays itself: same script, same tokens. Its value may drop by one REWARD,
-  //    and only when this header moves the tip and the box stays at or above FLOOR.
+  //    and only when this header moves the tip, its difficulty is at least MIN_DIFF and
+  //    the box stays at or above FLOOR.
   //    Anyone may add value while submitting. The creation height must be recent: every
   //    update then restarts the storage-rent clock, and nobody can keep the box looking
   //    old so that rent falls due.
-  val reward = if (cumWork > tipWork && SELF.value - REWARD >= FLOOR) REWARD else 0L
+  val reward = if (cumWork > tipWork && diff >= MIN_DIFF && SELF.value - REWARD >= FLOOR) REWARD else 0L
   val selfOk = out.propositionBytes == SELF.propositionBytes &&
                out.tokens == SELF.tokens &&
                out.value >= SELF.value - reward &&
