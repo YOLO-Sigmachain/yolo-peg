@@ -2,7 +2,8 @@
 //
 // The Vault and the Pool are each one box. A test builds the transaction that spends it and evaluates the
 // compiled tree with the stock Sigma 6.0.7 interpreter. The other chain is stood in for by a relay box and a
-// state tree made by the harness: the relay contracts are tested separately in RelayHarness.
+// state tree made by the harness: the relay contracts are tested separately in RelayHarness. The pause switch
+// (pause_v0.es) is a third box, read by a release or a claim as a second data input and tested on its own below.
 //
 // Run:  scala-cli --power run --server=false --offline --main-class PegHarness RelayHarness.scala PegHarness.scala -- <dir with the .es files> <fork headers> <yolo state proofs>
 
@@ -23,18 +24,19 @@ object PegHarness {
   val YOLO = 1000000000L
   val SUPPLY = 177291451L * YOLO
   val SEED = YOLO                      // YOLO the Vault box starts with, to exist at all
-  val LIMIT_Y1 = 20088L * YOLO         // a tenth of a day's miner emission in year one
+  val LIMIT = 20088L * YOLO            // the window cap, fixed for the life of the box
 
   val vaultNft = Blake2b256("vault nft".getBytes); val poolNft = Blake2b256("pool nft".getBytes)
   val relayYNft = Blake2b256("relay y nft".getBytes); val relayENft = Blake2b256("relay e nft".getBytes)
-  val wyolo = Blake2b256("wyolo".getBytes)
+  val wyolo = Blake2b256("wyolo".getBytes); val pauseNft = Blake2b256("pause nft".getBytes)
 
   // One singleton box's state. "grow" is its own record tree (locks or returns); "paid" is its registry.
+  // "until" is not in the box: it is R4 of the pause box a release or claim reads beside the relay.
   case class S(grow: Rows, paid: Rows, next: Long, capStart: Long, capUsed: Long, held: Long, until: Long = 0)
   def key(n: Long): Array[Byte] = Blake2b256(long8(n))
   def regs(s: S): Regs = Map(
     R4 -> AvlTreeConstant(tree(prover(s.grow).digest)), R5 -> AvlTreeConstant(tree(prover(s.paid).digest)),
-    R6 -> LongConstant(s.next), R7 -> LongArrayConstant(Array(s.capStart, s.capUsed)), R8 -> LongConstant(s.until))
+    R6 -> LongConstant(s.next), R7 -> LongArrayConstant(Array(s.capStart, s.capUsed)))
   // The Pool keeps its registry in R4 and its record tree in R5, the other way round from the Vault.
   def poolRegs(s: S): Regs = regs(s) ++ Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]](
     R4 -> AvlTreeConstant(tree(prover(s.paid).digest)), R5 -> AvlTreeConstant(tree(prover(s.grow).digest)))
@@ -49,9 +51,10 @@ object PegHarness {
   // What a transaction may deliberately get wrong.
   case class Bend(recorded: Long => Long = a => a, nextDelta: Long = 0, breakOther: Boolean = false, breakCap: Boolean = false,
                   moveScript: Boolean = false, dropNft: Boolean = false, heldDelta: Long = 0, valueDelta: Long = 0,
-                  payHash: Boolean = true, payDelta: Long = 0, capStart: Option[Long] = None, short: Int = 0,
+                  payHash: Boolean = true, payDelta: Long = 0, capStart: Option[Long] = None, short: BigInt = 0,
                   onBest: Boolean = true, inState: Boolean = true, relayToken: Boolean = true, fakeSource: Boolean = false,
-                  keyOverride: Option[Array[Byte]] = None, swapToken: Boolean = false, recipientSize: Int = 32, until: Option[Long] = None, staleBy: Int = 0)
+                  keyOverride: Option[Array[Byte]] = None, swapToken: Boolean = false, recipientSize: Int = 32, staleBy: Int = 0,
+                  pauseToken: Boolean = true, noPause: Boolean = false, swapData: Boolean = false, extraData: Boolean = false)
 
   var curHeight = 0   // the height of the transaction being built; outputs are created at it
   def outBox(isVault: Boolean, s: S, b: Bend): ErgoBoxCandidate = {
@@ -60,7 +63,6 @@ object PegHarness {
     if (b.nextDelta != 0) r = r + (R6 -> LongConstant(s.next + b.nextDelta))
     if (b.breakCap) r = r + (R7 -> LongArrayConstant(Array(s.capStart, s.capUsed + 1)))
     b.capStart.foreach(cs => r = r + (R7 -> LongArrayConstant(Array(cs, s.capUsed))))
-    b.until.foreach(u => r = r + (R8 -> LongConstant(u)))
     val t = if (b.moveScript) otherTree else if (isVault) vaultTree else poolTree
     if (isVault) new ErgoBoxCandidate(s.held + b.heldDelta, t, ch, if (b.dropNft) tokens() else tokens(vaultNft), r)
     else new ErgoBoxCandidate(YOLO + b.valueDelta, t, ch,
@@ -68,7 +70,7 @@ object PegHarness {
   }
 
   // LOCK on the Vault, or RETURN on the Pool: add an amount and record who receives it on the other chain.
-  def add(isVault: Boolean, s: S, amount: Long, recipient: Array[Byte], b: Bend = Bend(), height: Int = 5000, relayTip: Int = 5000): (Result, S) = {
+  def add(isVault: Boolean, s: S, amount: Long, recipient: Array[Byte], b: Bend = Bend(), height: Int = 5000): (Result, S) = {
     curHeight = height
     val k = key(s.next); val row = recipient.take(b.recipientSize) ++ long8(b.recorded(amount))
     val proof = insertProof(prover(s.grow), k, row).get
@@ -77,11 +79,10 @@ object PegHarness {
     val self = if (isVault) vaultBox(s) else poolBox(s)
     val vars = Map[Byte, EvaluatedValue[_ <: SType]](0.toByte -> ByteConstant(0.toByte),
       1.toByte -> ByteArrayConstant(recipient.take(b.recipientSize)), 2.toByte -> ByteArrayConstant(proof))
-    val relay = new ErgoBox(YOLO, otherTree, tokens(if (b.relayToken) relayENft else Blake2b256("fake relay".getBytes)),
-      Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]](R4 -> AvlTreeConstant(tree(prover(Seq()).digest)),
-        R5 -> AvlTreeConstant(tree(prover(Seq()).digest)), R6 -> IntConstant(relayTip)), txId, 3.toShort, 100)
+    // Neither a lock nor a return reads a data input. extraData adds a stray one, which must change nothing.
+    val stray = new ErgoBox(YOLO, otherTree, tokens(Blake2b256("stray".getBytes)), Map(), txId, 3.toShort, 100)
     (evaluateN(if (isVault) vaultTree else poolTree, self, IndexedSeq(outBox(isVault, claimed, b)), vars,
-      if (isVault) IndexedSeq.empty else IndexedSeq(relay), height), honest)
+      if (b.extraData) IndexedSeq(stray) else IndexedSeq.empty, height), honest)
   }
 
   // RELEASE on the Vault, or CLAIM on the Pool: prove a record in the other chain's box and pay it out.
@@ -100,6 +101,7 @@ object PegHarness {
     val stateRoot = prover(stateEntries).digest
     val hd = rebuilt(base, bs => { System.arraycopy(stateRoot, 0, bs, 97, 33); bs })
     val depth = if (isVault) 30 else 720
+    val pauseBoxIn = pauseBox(s.until, if (b.pauseToken) pauseNft else Blake2b256("fake pause".getBytes))
     val cum = BigInt("987654321987654321")
     val pad = (1 to 4).map(i => (Blake2b256(s"p$i".getBytes).asInstanceOf[Array[Byte]], long8(i.toLong)))
     val bestEntries = if (b.onBest) pad :+ ((hd.id, long8(hd.height.toLong))) else pad
@@ -127,26 +129,36 @@ object PegHarness {
       6.toByte -> ByteArrayConstant(k), 7.toByte -> ByteArrayConstant(lookupProof(prover(src.grow), k)),
       8.toByte -> ByteArrayConstant(insertProof(prover(s.paid), k, row).getOrElse(Array[Byte]())))
     val self = if (isVault) vaultBox(s) else poolBox(s)
-    (evaluateN(if (isVault) vaultTree else poolTree, self, IndexedSeq(outBox(isVault, claimed, b), payOut), vars, IndexedSeq(relay), height), honest)
+    val data = if (b.noPause) IndexedSeq(relay) else if (b.swapData) IndexedSeq(pauseBoxIn, relay) else IndexedSeq(relay, pauseBoxIn)
+    (evaluateN(if (isVault) vaultTree else poolTree, self, IndexedSeq(outBox(isVault, claimed, b), payOut), vars, data, height), honest)
   }
 
-  // PAUSE: two of three signers set the height up to which paying out is stopped. No data inputs are given.
+  // ---------- the pause box (pause_v0.es) ----------
   val signers = Seq(5, 6, 7).map(k => G.groupGenerator.exp(CBigInt(java.math.BigInteger.valueOf(k))))
-  def pause(isVault: Boolean, s: S, newUntil: Long, height: Int, b: Bend = Bend()): Result = {
-    curHeight = height
-    val claimed0 = s.copy(until = newUntil)
-    val claimed = if (b.breakOther) claimed0.copy(paid = claimed0.paid :+ ((key(999), long8(1L)))) else claimed0
-    val self = if (isVault) vaultBox(s) else poolBox(s)
-    evaluateN(if (isVault) vaultTree else poolTree, self, IndexedSeq(outBox(isVault, claimed, b)),
-      Map[Byte, EvaluatedValue[_ <: SType]](0.toByte -> ByteConstant(2.toByte)), IndexedSeq.empty, height)
+  var pauseTree: ErgoTree = _   // the pause script of the chain under test
+  val COIN = YOLO               // the pause box's value: one coin of its chain
+  def pauseRegs(until: Long): Regs = Map(R4 -> LongConstant(until))
+  def pauseBox(until: Long, nft: Array[Byte] = pauseNft, created: Int = 100, t: ErgoTree = null): ErgoBox =
+    new ErgoBox(COIN, if (t == null) pauseTree else t, tokens(nft), pauseRegs(until), txId, 7.toShort, created)
+  // What a spend of the pause box may deliberately get wrong.
+  case class PBend(valueDelta: Long = 0, dropNft: Boolean = false, moveScript: Boolean = false, r5: Boolean = false,
+                   staleBy: Int = 0, noR4: Boolean = false, created: Option[Int] = None)
+  // Spend the pause box at `height`, R4 going from until to newUntil. The box was created `age` blocks before.
+  def pauseSpend(until: Long, newUntil: Long, height: Int, age: Int = 1000, b: PBend = PBend()): Result = {
+    val self = pauseBox(until, created = height - age)
+    var r: Regs = if (b.noR4) Map() else pauseRegs(newUntil)
+    if (b.r5) r = r + (R5 -> ByteArrayConstant(Array[Byte](1)))
+    val out = new ErgoBoxCandidate(COIN + b.valueDelta, if (b.moveScript) otherTree else pauseTree, b.created.getOrElse(height - b.staleBy),
+      if (b.dropNft) tokens() else tokens(pauseNft), r)
+    evaluateN(pauseTree, self, IndexedSeq(out), Map(), IndexedSeq.empty, height)
   }
-  // A pause is accepted when the script reduces to exactly "2 of these 3 keys". Checking the signatures themselves
+  // A set is accepted when the script reduces to exactly "2 of these 3 keys". Checking the signatures themselves
   // is the stock threshold protocol and is not exercised here.
   def checkSig(name: String, expectAccept: Boolean, r: Result): Unit = {
     val want = CTHRESHOLD(2, signers.map(g => ProveDlog(g.asInstanceOf[CGroupElement].wrappedValue)))
     val got = r.prop == want
     check(name, expectAccept, r.copy(accepted = got, why = if (got) "reduces to 2 of the 3 signer keys" else r.why))
-    if (!expectAccept && r.accepted) { fail += 1; println("FAIL | a pause must never reduce to plain true: " + name) }
+    if (!expectAccept && r.accepted) { fail += 1; println("FAIL | a set must never reduce to plain true: " + name) }
   }
 
   // ---------- start-up checks: what anyone can verify about a freshly made box, from its bytes alone ----------
@@ -162,9 +174,16 @@ object PegHarness {
       "both trees are empty, insert-only, 32-byte keys" -> (isTree(reg(b, R4), emptyTree) && isTree(reg(b, R5), emptyTree)),
       "record number is 0" -> (reg(b, R6) == 0L),
       "cap state is (0, 0)" -> (longs(reg(b, R7)) == Seq(0L, 0L)),
-      "pause is 0 (not paused, not removed)" -> (reg(b, R8) == 0L),
-      "no extra register" -> (b.additionalRegisters.size == 5),
+      "no extra register" -> (b.additionalRegisters.size == 4),
       "value covers the minimum" -> (b.value >= minValue))
+  }
+  def startCheckPause(bytes: Array[Byte], script: ErgoTree): Seq[(String, Boolean)] = {
+    val b = ErgoBox.sigmaSerializer.fromBytes(bytes)
+    Seq("script is the published one" -> (hex(b.ergoTree.bytes) == hex(script.bytes)),
+      "tokens are exactly the pause NFT" -> (toks(b) == Seq((hex(pauseNft), 1L))),
+      "pause is 0 (not paused, not switched off)" -> (reg(b, R4) == 0L),
+      "no extra register" -> (b.additionalRegisters.size == 1),
+      "value is at least one coin" -> (b.value >= COIN))
   }
   def startCheckRelay(bytes: Array[Byte], script: ErgoTree, nft: Array[Byte], start: H): Seq[(String, Boolean)] = {
     val b = ErgoBox.sigmaSerializer.fromBytes(bytes)
@@ -187,12 +206,24 @@ object PegHarness {
     val ergoBase = load(args(1)).find(_.height == 1924817).get
     val yoloBase = { val a = Source.fromFile(args(2)).getLines().next().trim.split(" "); H(a(0).toInt, unhex(a(1)), unhex(a(2)), "yolo") }
     val zeros = "\"" + ("0" * 64) + "\""
-    def fill(file: String, a: Array[Byte], b: Array[Byte]): ErgoTree =
-      compile(signers.foldLeft(Source.fromFile(dir + "/" + file).mkString.replaceFirst(zeros, "\"" + hex(a) + "\"").replaceFirst(zeros, "\"" + hex(b) + "\""))(
-        (src, g) => src.replaceFirst("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798", hex(g.getEncoded.toArray))))
+    // The three NFT ids of vault_v0.es / pool_v0.es are zero placeholders, in the order relay, other side, pause.
+    def fill(file: String, a: Array[Byte], b: Array[Byte], minDiff: BigInt = 0): ErgoTree = {
+      val src = Source.fromFile(dir + "/" + file).mkString
+      assert(zeros.r.findAllIn(src).length == 3 && src.contains(minDiffZero), file + ": placeholders are not as expected")
+      compile(Seq(a, b, pauseNft).foldLeft(src)((x, id) => x.replaceFirst(zeros, "\"" + hex(id) + "\"")).replace(minDiffZero, "bigInt(\"" + minDiff + "\")"))
+    }
+    // pause_v0.es: three signer keys (the same placeholder hex three times) and the chain's MAX_PAUSE_BLOCKS.
+    def fillPause(maxPause: Long): ErgoTree = {
+      val gen = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      val src = Source.fromFile(dir + "/pause_v0.es").mkString
+      assert(gen.r.findAllIn(src).length == 3, "pause_v0.es: signer placeholders are not as expected")
+      compile(signers.foldLeft(src.replace("MAX_PAUSE_BLOCKS", maxPause + "L"))((x, g) => x.replaceFirst(gen, hex(g.getEncoded.toArray))))
+    }
     vaultTree = fill("vault_v0.es", relayYNft, poolNft); poolTree = fill("pool_v0.es", relayENft, vaultNft)
     otherTree = compile("{ sigmaProp(HEIGHT > 0) }")
-    println(s"vault_v0 tree: ${vaultTree.bytes.length} bytes; pool_v0 tree: ${poolTree.bytes.length} bytes")
+    val pauseY = fillPause(20160L); val pauseE = fillPause(5040L)
+    pauseTree = pauseE   // the Pool's claims come first
+    println(s"vault_v0 tree: ${vaultTree.bytes.length} bytes; pool_v0 tree: ${poolTree.bytes.length} bytes; pause_v0 tree: ${pauseY.bytes.length} bytes")
     val rec = Blake2b256(otherTree.bytes)   // the recipient's script hash, same on both sides for the test
     val V = true; val P = false
     val E0 = 1925000   // an Ergo height
@@ -202,12 +233,14 @@ object PegHarness {
     var pool = S(Vector(), Vector(), 0, 0, 0, SUPPLY + 1)
 
     println("\n== Vault: lock ==")
-    var r = add(V, vault, 10044 * YOLO, rec); check("lock 10,044 YOLO (the most allowed in year one: half the cap)", true, r._1); vault = r._2
+    var r = add(V, vault, 10044 * YOLO, rec); check("lock 10,044 YOLO (the most allowed: half the cap)", true, r._1); vault = r._2
     r = add(V, vault, 6000 * YOLO, rec); check("lock 6,000 YOLO", true, r._1); vault = r._2
     r = add(V, vault, 10044 * YOLO, rec); check("lock 10,044 YOLO", true, r._1); vault = r._2
     check("lock one nano over half the cap", false, add(V, vault, 10044 * YOLO + 1, rec)._1)
-    check("lock 10,044 in year two, when half the cap is 5,022", false, add(V, vault, 10044 * YOLO, rec, height = 1051200)._1)
-    check("lock 5,022 in year two", true, add(V, vault, 5022 * YOLO, rec, height = 1051200)._1)
+    check("lock 10,044 in year two (the cap does not fall with the reward)", true, add(V, vault, 10044 * YOLO, rec, height = 1051200)._1)
+    check("lock 10,044 in year eight", true, add(V, vault, 10044 * YOLO, rec, height = 1051200 * 7 + 5)._1)
+    check("lock one nano over half the cap in year eight", false, add(V, vault, 10044 * YOLO + 1, rec, height = 1051200 * 7 + 5)._1)
+    check("lock with a stray data input (none is read)", true, add(V, vault, 10 * YOLO, rec, Bend(extraData = true))._1)
     check("lock exactly 1 YOLO (the minimum)", true, add(V, vault, YOLO, rec)._1)
     check("lock below the minimum", false, add(V, vault, YOLO - 1, rec)._1)
     check("record more than was paid in", false, add(V, vault, 10 * YOLO, rec, Bend(recorded = _ + 1))._1)
@@ -230,6 +263,9 @@ object PegHarness {
     check("claim with work one unit short of 720 blocks", false, claim(0, b = Bend(short = 1))._1)
     check("claim at a header not on the relay's best chain", false, claim(0, b = Bend(onBest = false))._1)
     check("claim with a data input that is not Relay E", false, claim(0, b = Bend(relayToken = false))._1)
+    check("claim with no pause box among the data inputs", false, claim(0, b = Bend(noPause = true))._1)
+    check("claim with a second data input that is not the pause box", false, claim(0, b = Bend(pauseToken = false))._1)
+    check("claim with the relay and the pause box in the wrong order", false, claim(0, b = Bend(swapData = true))._1)
     check("claim against a Vault box that is not in the state", false, claim(0, b = Bend(inState = false))._1)
     check("claim against a look-alike box without the Vault NFT", false, claim(0, b = Bend(fakeSource = true))._1)
     check("claim of a lock number that does not exist", false, claim(0, b = Bend(keyOverride = Some(key(77))))._1)
@@ -242,8 +278,7 @@ object PegHarness {
     check("claim starts its cap window 21 blocks in the past", false, claim(0, b = Bend(capStart = Some(E0 - 21)))._1)
     r = claim(0); check("claim lock 0: 10,044 wYOLO", true, r._1); pool = r._2
     check("claim lock 0 a second time", false, claim(0)._1)
-    check("claim lock 1 (6,000) in year two, when the cap is 10,044 and 10,044 is used", false, claim(1, height = E0 + 5, tip = 1051200)._1)
-    check("same claim one YOLO block before year two", true, claim(1, height = E0 + 5, tip = 1051199)._1)
+    check("claim lock 1 (6,000) with the relay in YOLO's year two: the cap is still 20,088", true, claim(1, height = E0 + 5, tip = 1051200)._1)
     r = claim(2, height = E0 + 5); check("claim lock 2 (10,044) in the same window: exactly 20,088", true, r._1); pool = r._2
     check("claim lock 1 (6,000) in the same window: 26,088 is over the 20,088 cap", false, claim(1, height = E0 + 6)._1)
     check("claim lock 1 on the last block of the window", false, claim(1, height = E0 + 719)._1)
@@ -257,10 +292,9 @@ object PegHarness {
 
     println("\n== Pool: return ==")
     r = add(P, pool, 4000 * YOLO, rec); check("return 4,000 wYOLO", true, r._1); pool = r._2
-    r = add(P, pool, 10044 * YOLO, rec); check("return 10,044 wYOLO (the most allowed in year one)", true, r._1); pool = r._2
+    r = add(P, pool, 10044 * YOLO, rec); check("return 10,044 wYOLO (the most allowed), with no data input", true, r._1); pool = r._2
     check("return one unit over half the cap", false, add(P, pool, 10044 * YOLO + 1, rec)._1)
-    check("return 10,044 when the relay is in YOLO's year two", false, add(P, pool, 10044 * YOLO, rec, relayTip = 1051200)._1)
-    check("return with a data input that is not Relay E", false, add(P, pool, 10 * YOLO, rec, Bend(relayToken = false))._1)
+    check("return with a stray data input (none is read, so a stalled relay cannot block a return)", true, add(P, pool, 10 * YOLO, rec, Bend(extraData = true))._1)
     check("return below the minimum", false, add(P, pool, YOLO - 1, rec)._1)
     check("record more than was returned", false, add(P, pool, 10 * YOLO, rec, Bend(recorded = _ + 1))._1)
     check("return number not advanced", false, add(P, pool, 10 * YOLO, rec, Bend(nextDelta = -1))._1)
@@ -272,6 +306,7 @@ object PegHarness {
 
     println("\n== Vault: release (coming back, Ergo to YOLO) ==")
     val poolAtProof = pool
+    pauseTree = pauseY
     def release(n: Long, height: Int = Y0, b: Bend = Bend()): (Result, S) = pay(V, vault, poolAtProof, key(n), ergoBase, height, 1925000, b)
     check("release paying another script", false, release(0, b = Bend(payHash = false))._1)
     check("release paying one nano too few", false, release(0, b = Bend(payDelta = -1))._1)
@@ -280,6 +315,9 @@ object PegHarness {
     check("release with work one unit short of 30 blocks", false, release(0, b = Bend(short = 1))._1)
     check("release at a header not on the relay's best chain", false, release(0, b = Bend(onBest = false))._1)
     check("release with a data input that is not Relay Y", false, release(0, b = Bend(relayToken = false))._1)
+    check("release with no pause box among the data inputs", false, release(0, b = Bend(noPause = true))._1)
+    check("release with a second data input that is not the pause box", false, release(0, b = Bend(pauseToken = false))._1)
+    check("release with the relay and the pause box in the wrong order", false, release(0, b = Bend(swapData = true))._1)
     check("release against a Pool box that is not in the state", false, release(0, b = Bend(inState = false))._1)
     check("release against a look-alike box without the Pool NFT", false, release(0, b = Bend(fakeSource = true))._1)
     check("release of a return number that does not exist", false, release(0, b = Bend(keyOverride = Some(key(77))))._1)
@@ -293,42 +331,89 @@ object PegHarness {
     assert(vault.held - SEED == SUPPLY + 1 - pool.held, "YOLO in the Vault must equal wYOLO outside the Pool")
     println(s"      books after the round trip: Vault holds ${(vault.held - SEED) / YOLO} YOLO; wYOLO outside the Pool ${(SUPPLY + 1 - pool.held) / YOLO}")
 
-    println("\n== Pause ==")
-    val week = Map(V -> 20160L, P -> 5040L)
-    for ((side, name, h) <- Seq((V, "Vault", Y0 + 100), (P, "Pool", E0 + 3000))) {
+    // One more payout that would be accepted now: return (or lock) number 50, 7 YOLO, not yet paid.
+    def payNow(side: Boolean, s: S, height: Int, b: Bend = Bend()): Result =
+      if (side == V) pay(V, s, poolAtProof.copy(grow = poolAtProof.grow :+ ((key(50), rec ++ long8(7 * YOLO)))), key(50), ergoBase, height, 1925000, b)._1
+      else pay(P, s, vaultAtProof.copy(grow = vaultAtProof.grow :+ ((key(50), rec ++ long8(7 * YOLO)))), key(50), yoloBase, height, 5000, b)._1
+    val sides = Seq((V, "Vault", Y0 + 100, pauseY, 20160L), (P, "Pool", E0 + 3000, pauseE, 5040L))
+
+    println("\n== Pause, as the Vault and the Pool read it ==")
+    for ((side, name, h, pt, _) <- sides) {
+      pauseTree = pt
       val s0 = if (side == V) vault else pool
-      val kind = if (side == V) "release" else "claim"
-      // one more paid-out action that would be accepted now, used to show what a pause stops
-      def payNow(s: S, height: Int, b: Bend = Bend()): Result =
-        if (side == V) pay(V, s, poolAtProof.copy(grow = poolAtProof.grow :+ ((key(50), rec ++ long8(7 * YOLO)))), key(50), ergoBase, height, 1925000, b)._1
-        else pay(P, s, vaultAtProof.copy(grow = vaultAtProof.grow :+ ((key(50), rec ++ long8(7 * YOLO)))), key(50), yoloBase, height, 5000, b)._1
-      check(s"$name: a $kind with no pause set", true, payNow(s0, h))
-      checkSig(s"$name: pause for a week", true, pause(side, s0, h + week(side), h))
-      checkSig(s"$name: pause for a week and one block", false, pause(side, s0, h + week(side) + 1, h))
-      checkSig(s"$name: pause that takes one unit out", false, pause(side, s0, h + 100, h, Bend(heldDelta = -1)))
-      checkSig(s"$name: pause that changes a tree", false, pause(side, s0, h + 100, h, Bend(breakOther = true)))
-      checkSig(s"$name: pause that changes the cap state", false, pause(side, s0, h + 100, h, Bend(breakCap = true)))
-      checkSig(s"$name: pause that changes the record number", false, pause(side, s0, h + 100, h, Bend(nextDelta = 1)))
-      checkSig(s"$name: pause that moves the box to another script", false, pause(side, s0, h + 100, h, Bend(moveScript = true)))
-      checkSig(s"$name: pause to a negative height other than -1", false, pause(side, s0, -2, h))
-      val old = if (side == V) 80 else 20
-      check(s"$name: ${if (side == V) "lock" else "return"} with the output's creation height $old blocks old (allowed)", true, add(side, s0, 10 * YOLO, rec, Bend(staleBy = old), height = h)._1)
-      check(s"$name: ${if (side == V) "lock" else "return"} with the output's creation height ${old + 1} blocks old", false, add(side, s0, 10 * YOLO, rec, Bend(staleBy = old + 1), height = h)._1)
-      check(s"$name: $kind with the output's creation height ${old + 1} blocks old", false, payNow(s0, h, Bend(staleBy = old + 1)))
-      checkSig(s"$name: pause with the output's creation height ${old + 1} blocks old", false, pause(side, s0, h + 100, h, Bend(staleBy = old + 1)))
+      val kind = if (side == V) "release" else "claim"; val in = if (side == V) "lock" else "return"
+      check(s"$name: a $kind with the pause box at 0", true, payNow(side, s0, h))
       val paused = s0.copy(until = h + 100)
-      check(s"$name: $kind while paused", false, payNow(paused, h + 50))
-      check(s"$name: $kind on the last paused block", false, payNow(paused, h + 100))
-      check(s"$name: $kind on the first block after the pause ends by itself", true, payNow(paused, h + 101))
-      check(s"$name: ${if (side == V) "lock" else "return"} while paused (still works)", true, add(side, paused, 10 * YOLO, rec)._1)
-      check(s"$name: ${if (side == V) "lock" else "return"} that clears the pause", false, add(side, paused, 10 * YOLO, rec, Bend(until = Some(0L)))._1)
-      check(s"$name: $kind after the pause that also sets a new pause", false, payNow(paused, h + 101, Bend(until = Some(h + 5000L))))
-      checkSig(s"$name: signers renew a running pause", true, pause(side, paused, h + 50 + week(side), h + 50))
-      checkSig(s"$name: signers end a pause early", true, pause(side, paused, 0, h + 50))
-      checkSig(s"$name: signers remove the pause for good (-1)", true, pause(side, paused, -1, h + 50))
-      val removed = s0.copy(until = -1)
-      checkSig(s"$name: pause after it was removed for good", false, pause(side, removed, h + 100, h))
-      check(s"$name: $kind after the pause was removed", true, payNow(removed, h))
+      check(s"$name: $kind while paused", false, payNow(side, paused, h + 50))
+      check(s"$name: $kind on the last paused block", false, payNow(side, paused, h + 100))
+      check(s"$name: $kind on the first block after the pause ends by itself", true, payNow(side, paused, h + 101))
+      check(s"$name: $kind while paused, pause box left out", false, payNow(side, paused, h + 50, Bend(noPause = true)))
+      check(s"$name: $kind while paused, reading an unpaused look-alike without the pause NFT", false, payNow(side, s0, h + 50, Bend(pauseToken = false)))
+      check(s"$name: $kind with the pause switched off for good (-1)", true, payNow(side, s0.copy(until = -1), h))
+      check(s"$name: $in while paused (no data input, still works)", true, add(side, paused, 10 * YOLO, rec)._1)
+      val old = if (side == V) 80 else 20
+      check(s"$name: $in with the output's creation height $old blocks old (allowed)", true, add(side, s0, 10 * YOLO, rec, Bend(staleBy = old), height = h)._1)
+      check(s"$name: $in with the output's creation height ${old + 1} blocks old", false, add(side, s0, 10 * YOLO, rec, Bend(staleBy = old + 1), height = h)._1)
+      check(s"$name: $kind with the output's creation height ${old + 1} blocks old", false, payNow(side, s0, h, Bend(staleBy = old + 1)))
+    }
+
+    println("\n== Burial floor (MIN_DIFF) ==")
+    for ((side, name, h, pt, _) <- sides) {
+      pauseTree = pt
+      val (keepV, keepP) = (vaultTree, poolTree)
+      val base = if (side == V) ergoBase else yoloBase; val depth = if (side == V) 30 else 720
+      val s0 = if (side == V) vault else pool
+      // MIN_DIFF at twice the proven header's difficulty: it needs depth times MIN_DIFF on top, not depth times its own.
+      vaultTree = fill("vault_v0.es", relayYNft, poolNft, base.diff * 2); poolTree = fill("pool_v0.es", relayENft, vaultNft, base.diff * 2)
+      check(s"$name: MIN_DIFF twice the header's difficulty, $depth blocks of the header's own work on top", false, payNow(side, s0, h))
+      check(s"$name:   $depth times MIN_DIFF on top", true, payNow(side, s0, h, Bend(short = -(base.diff * depth))))
+      check(s"$name:   one unit short of that", false, payNow(side, s0, h, Bend(short = -(base.diff * depth) + 1)))
+      // MIN_DIFF below the header's difficulty changes nothing.
+      vaultTree = fill("vault_v0.es", relayYNft, poolNft, base.diff / 2); poolTree = fill("pool_v0.es", relayENft, vaultNft, base.diff / 2)
+      check(s"$name: MIN_DIFF half the header's difficulty, $depth blocks of its own work on top", true, payNow(side, s0, h))
+      check(s"$name:   one unit short", false, payNow(side, s0, h, Bend(short = 1)))
+      vaultTree = keepV; poolTree = keepP
+    }
+
+    println("\n== The pause box itself (pause_v0.es) ==")
+    for ((_, name, _, pt, week) <- sides) {
+      pauseTree = pt
+      val chain = if (name == "Vault") "YOLO" else "Ergo"
+      val h = 2000000
+      checkSig(s"$chain: pause for a week ($week blocks)", true, pauseSpend(0, h + week, h))
+      checkSig(s"$chain: pause for a week and one block", false, pauseSpend(0, h + week + 1, h))
+      checkSig(s"$chain: renew a running pause", true, pauseSpend(h + 100, h + 50 + week, h + 50))
+      checkSig(s"$chain: end a pause early (set 0)", true, pauseSpend(h + 100, 0, h + 50))
+      checkSig(s"$chain: switch the pause off for good (-1)", true, pauseSpend(h + 100, -1, h + 50))
+      checkSig(s"$chain: set a negative height other than -1", false, pauseSpend(0, -2, h))
+      checkSig(s"$chain: set after it was switched off for good", false, pauseSpend(-1, h + 100, h))
+      checkSig(s"$chain: set back to 0 after it was switched off for good", false, pauseSpend(-1, 0, h))
+      checkSig(s"$chain: set that takes one nano out of the box", false, pauseSpend(0, h + 100, h, b = PBend(valueDelta = -1)))
+      checkSig(s"$chain: set that adds value (allowed)", true, pauseSpend(0, h + 100, h, b = PBend(valueDelta = 1)))
+      checkSig(s"$chain: set that drops the pause NFT", false, pauseSpend(0, h + 100, h, b = PBend(dropNft = true)))
+      checkSig(s"$chain: set that moves the box to another script", false, pauseSpend(0, h + 100, h, b = PBend(moveScript = true)))
+      checkSig(s"$chain: set that writes an R5 (a larger box owes more rent)", false, pauseSpend(0, h + 100, h, b = PBend(r5 = true)))
+      checkSig(s"$chain: set that leaves R4 out", false, pauseSpend(0, h + 100, h, b = PBend(noR4 = true)))
+      checkSig(s"$chain: set with the output's creation height 2,880 blocks old (allowed)", true, pauseSpend(0, h + 100, h, b = PBend(staleBy = 2880)))
+      checkSig(s"$chain: set with the output's creation height 2,881 blocks old", false, pauseSpend(0, h + 100, h, b = PBend(staleBy = 2881)))
+      // Refresh: no signature, open only to an old box, R4 unchanged.
+      val oldEnough = 525601
+      check(s"$chain: refresh a box 525,601 blocks old, no signature", true, pauseSpend(0, 0, h, age = oldEnough))
+      check(s"$chain: refresh a box 525,600 blocks old (needs the signers)", false, pauseSpend(0, 0, h, age = oldEnough - 1))
+      checkSig(s"$chain:   the same spend with two signatures is a set", true, pauseSpend(0, 0, h, age = oldEnough - 1))
+      check(s"$chain: refresh after the pause was switched off for good", true, pauseSpend(-1, -1, h, age = oldEnough))
+      check(s"$chain: a young box at -1 cannot be spent at all", false, pauseSpend(-1, -1, h))
+      checkSig(s"$chain:   not by the signers either", false, pauseSpend(-1, -1, h))
+      check(s"$chain: refresh while a pause is running, R4 kept", true, pauseSpend(h + 100, h + 100, h, age = oldEnough))
+      check(s"$chain: refresh that sets a pause (needs the signers)", false, pauseSpend(0, h + 100, h, age = oldEnough))
+      check(s"$chain: refresh that ends a running pause (needs the signers)", false, pauseSpend(h + 100, 0, h, age = oldEnough))
+      check(s"$chain: refresh that switches the pause off for good (needs the signers)", false, pauseSpend(0, -1, h, age = oldEnough))
+      check(s"$chain: refresh that takes one nano out", false, pauseSpend(0, 0, h, age = oldEnough, b = PBend(valueDelta = -1)))
+      check(s"$chain: refresh that writes an R5", false, pauseSpend(0, 0, h, age = oldEnough, b = PBend(r5 = true)))
+      check(s"$chain: refresh that drops the pause NFT", false, pauseSpend(0, 0, h, age = oldEnough, b = PBend(dropNft = true)))
+      check(s"$chain: refresh that moves the box to another script", false, pauseSpend(0, 0, h, age = oldEnough, b = PBend(moveScript = true)))
+      check(s"$chain: refresh whose output is itself 2,881 blocks old", false, pauseSpend(0, 0, h, age = oldEnough, b = PBend(staleBy = 2881)))
+      check(s"$chain: refresh whose output is dated one block ahead (not checked here; a node refuses such a box)", true, pauseSpend(0, 0, h, age = oldEnough, b = PBend(created = Some(h + 1))))
     }
 
     println("\n== Start-up checks ==")
@@ -345,13 +430,21 @@ object PegHarness {
     verdict("Vault with one lock already written in", false, startCheckSingle(vb(v0.copy(grow = Vector((key(0), rec ++ long8(5 * YOLO))), next = 1)), vaultTree, vTok, SEED))
     verdict("Vault with a lock written in and the number left at 0", false, startCheckSingle(vb(v0.copy(grow = Vector((key(7), rec ++ long8(5 * YOLO))))), vaultTree, vTok, SEED))
     verdict("Vault with a return already marked paid", false, startCheckSingle(vb(v0.copy(paid = Vector((key(0), rec ++ long8(1L))))), vaultTree, vTok, SEED))
-    verdict("Vault that starts paused", false, startCheckSingle(vb(v0.copy(until = 999999)), vaultTree, vTok, SEED))
+    verdict("Vault with a fifth register", false, startCheckSingle(ErgoBox.sigmaSerializer.toBytes(new ErgoBox(SEED, vaultTree, tokens(vaultNft), regs(v0) + (R8 -> LongConstant(0L)), txId, 0.toShort, 100)), vaultTree, vTok, SEED))
     verdict("Vault with the cap already used", false, startCheckSingle(vb(v0.copy(capUsed = 1)), vaultTree, vTok, SEED))
     verdict("Vault under a different script", false, startCheckSingle(ErgoBox.sigmaSerializer.toBytes(new ErgoBox(SEED, otherTree, tokens(vaultNft), regs(v0), txId, 0.toShort, 100)), vaultTree, vTok, SEED))
     verdict("a correctly made Pool", true, startCheckSingle(pb(p0), poolTree, pTok, YOLO))
     verdict("Pool holding one wYOLO unit less than was made", false, startCheckSingle(pb(p0.copy(held = SUPPLY)), poolTree, pTok, YOLO))
     verdict("Pool with a lock already marked paid", false, startCheckSingle(pb(p0.copy(paid = Vector((key(0), rec ++ long8(1L))))), poolTree, pTok, YOLO))
     verdict("Pool with a return already written in", false, startCheckSingle(pb(p0.copy(grow = Vector((key(0), rec ++ long8(1L))))), poolTree, pTok, YOLO))
+    pauseTree = pauseY
+    def qb(b: ErgoBox): Array[Byte] = ErgoBox.sigmaSerializer.toBytes(b)
+    verdict("a correctly made pause box", true, startCheckPause(qb(pauseBox(0)), pauseY))
+    verdict("pause box that starts paused", false, startCheckPause(qb(pauseBox(999999)), pauseY))
+    verdict("pause box that starts switched off for good", false, startCheckPause(qb(pauseBox(-1)), pauseY))
+    verdict("pause box compiled for the other chain's week", false, startCheckPause(qb(pauseBox(0, t = pauseE)), pauseY))
+    verdict("pause box with another token", false, startCheckPause(qb(pauseBox(0, nft = Blake2b256("x".getBytes))), pauseY))
+    verdict("pause box with an R5", false, startCheckPause(qb(new ErgoBox(COIN, pauseY, tokens(pauseNft), pauseRegs(0) + (R5 -> ByteArrayConstant(Array[Byte](1))), txId, 7.toShort, 100)), pauseY))
     val relayTree0 = compile(Source.fromFile(dir + "/relay_y_v0.es").mkString)
     def rb(st: State, t: ErgoTree = relayTree0): Array[Byte] = ErgoBox.sigmaSerializer.toBytes(new ErgoBox(YOLO, t, tokens(relayYNft), st.registers, txId, 0.toShort, 100))
     val startH = ergoBase

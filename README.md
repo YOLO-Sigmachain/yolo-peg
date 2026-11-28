@@ -2,7 +2,7 @@
 
 Draft contracts for a trustless peg between YOLO and Ergo. YOLO locked in a Vault on YOLO is paid out as wYOLO from a Pool on Ergo, and wYOLO returned to the Pool releases YOLO from the Vault. Each side checks the other through a header relay, a box that records the other chain's block headers and their proof of work. No signer or federation decides a transfer. Two of three keys can pause payouts for a limited time and nothing else; the pause is a box of its own (`pause_v0.es`) that the Vault and the Pool read.
 
-Status: drafts, version 0. The contracts went through the EKB two-pass contract audit on 27 November 2026 and were changed in response; that is one auditor's tool-assisted review, not an independent engagement, and the changed contracts have been compiled but not run (see Before deployment). Every constant that names an NFT or a signer key is a placeholder (zero ids, one repeated key) until deployment.
+Status: drafts, version 0. The contracts went through the EKB two-pass contract audit on 27 November 2026 and were changed in response; that is one auditor's tool-assisted review, not an independent engagement, and the changed contracts pass the harness (`results/harness.txt`) but have not been run on a chain (see Test results). Every constant that names an NFT or a signer key is a placeholder (zero ids, one repeated key) until deployment.
 
 ## Contracts
 
@@ -10,19 +10,19 @@ Each `.es` file opens with notes on what its box holds and how each transaction 
 
 | File | Chain | What | Tree bytes | blake2b256 of the tree |
 |---|---|---|---|---|
-| `vault_v0.es` | YOLO | The Vault: holds all locked YOLO. Lock, release | 1068 | `01bd3d8a9ad30fc03cf075fae02e9345aeba75ad9b84bedebc1fc50f161e7eb5` |
-| `pool_v0.es` | Ergo | The Pool: holds all wYOLO not in circulation. Return, claim | 1175 | `56200af663a8032d01f98b66cac41c213516341a29e34f19875d943811e74cc9` |
-| `pause_v0.es` | both | The pause switch: one box on each chain, read by the Vault before a release and by the Pool before a claim. Two of three keys set it | not yet measured | not yet measured |
-| `relay_y_v0.es` | YOLO | Relay Y: records Ergo headers, one per transaction | 577 | `223dd654af14113078faba4021db85fc95e78448ec429873914d8e13c1771d70` |
-| `relay_y_batch_v0.es` | YOLO | Relay Y taking N headers per transaction | 857 | `965df7a90b51eb4edd9759bc11ffa8a3e6491802a7b3583aed2b31fc981233d5` |
-| `relay_e_v0.es` | Ergo | Relay E stand-in: records YOLO headers, one per transaction | 704 | `7ebb70e861a00c837ea3d91257554e9be6f8afa621d6d9799999722db1def767` |
-| `relay_e_batch_v0.es` | Ergo | Relay E stand-in taking N headers per transaction | 988 | `734ba61b7d1af49ef42e6c80802332b9b82d728834d9e2eb620aea9021ac3076` |
-| `relay_e_mainnet_v0.es` | Ergo | Relay E stand-in with reward 0 and a 5 ERG floor the successor must hold. It was the script deployed for the mainnet test run; it has been changed since and no longer matches that box | 680 | `57a3058640fe0df8b3178c6a7de68a8972e45b60a4e3de6e9b96b81d4f93d897` |
-| `relay_read_v0.es` | either | The reading pattern on its own: a header is final on a relay, and a box was in that header's state | 222 | `58f010bdbdeae2164ba51e35f8b30f52c9e26e9f8f15d6cfd42c7ac9aa5d2827` |
+| `vault_v0.es` | YOLO | The Vault: holds all locked YOLO. Lock, release | 789 | `4ab10d26d2bc135e51e7a400a64522e5ea044ba27a4c7371fa867be0cb6ee78c` |
+| `pool_v0.es` | Ergo | The Pool: holds all wYOLO not in circulation. Return, claim | 879 | `2ca8714707564eb283e82a8172fd2ff5b1e810c2e2cd73efcf99980906874044` |
+| `pause_v0.es` | both | The pause switch: one box on each chain, read by the Vault before a release and by the Pool before a claim. Two of three keys set it | 201 (YOLO), 200 (Ergo) | `051ff9fc998ca0a2650c7a23f5e42a9c929924bb6bb7d14efc390bf51b3a6ae5` (YOLO, `MAX_PAUSE_BLOCKS=20160L`), `c8effeb2ae66632b2294d2c92b825c59e1815ecb980e9bea20f7ea01286059e5` (Ergo, `5040L`) |
+| `relay_y_v0.es` | YOLO | Relay Y: records Ergo headers, one per transaction | 568 | `c260d360b7a6f81da9c96112c55787343accde44134503628d55d510c3c01230` |
+| `relay_y_batch_v0.es` | YOLO | Relay Y taking N headers per transaction | 856 | `9b1ef11e8a149a9f1bac4a4f95a4abfa8be2bccfbf555e1ba562e7fc1000f099` |
+| `relay_e_v0.es` | Ergo | Relay E stand-in: records YOLO headers, one per transaction | 1372 | `4e5826ef77492025e8089ae4bd53af98cfd931297dc3b9d5225dcc238f495a82` |
+| `relay_e_batch_v0.es` | Ergo | Relay E stand-in taking N headers per transaction | 1664 | `65d844b9bf27c9314cf4cbd25477d8b08b9cfb24653059bead03691aa159585e` |
+| `relay_e_mainnet_v0.es` | Ergo | Relay E stand-in with reward 0 and a 5 ERG floor the successor must hold. It was the script deployed for the mainnet test run; it has been changed since and no longer matches that box | 1365 | `d0024deb9b9bf5e2a93a75f318dbd0418c408f8d68d2d1790b783419de13f96d` |
+| `relay_read_v0.es` | either | The reading pattern on its own: a header is final on a relay, and a box was in that header's state | 241 | `a473ed50b96cc1d201a51babed4d93f99793078213dc7b6bfbd7618063a4c8e4` |
 
-The sizes and hashes in this table are those of the contracts before the audit fixes of 27 November 2026 (fixed window cap, separate pause box, no limit on how far below the tip a parent may be, table size schedule in Relay E, a difficulty floor for burial and for the relay reward). Every file has changed since, so the table has to be regenerated, and `relay_e_mainnet_v0.es` no longer matches the box created on Ergo mainnet. The harness and the results files also predate these changes: they still build the old box layouts (R8 pause height in the Vault and Pool) and have not been rerun.
+The sizes and hashes are those of the files as they stand after the audit fixes of 27 November 2026, with every placeholder left in place (zero NFT ids, the repeated signer key, `MIN_DIFF` 0). They change when the real constants are set. The two Relay E trees roughly doubled because they now carry YOLO's table size schedule.
 
-Tree sizes and hashes are for ErgoTree version 3, compiled by a node's `/script/p2sAddress`. The `relay_e_mainnet_v0.es` hash in the table is that of the Relay E box created on Ergo mainnet in the run recorded in `results/mainnet.txt`, not of the file as it now stands. `Compile6.scala` compiles a file with Sigma 6.0 methods switched on:
+Tree sizes and hashes are for ErgoTree version 3, compiled by `Compile6.scala`, which compiles a file with Sigma 6.0 methods switched on. `relay_e_mainnet_v0.es` has changed since the mainnet test run and no longer matches the Relay E box created in it (that box's tree hash was `57a3058640fe0df8b3178c6a7de68a8972e45b60a4e3de6e9b96b81d4f93d897`).
 
 ```
 scala-cli --power run --server=false --offline Compile6.scala -- --network=testnet relay_y_v0.es
@@ -71,10 +71,12 @@ Storage rent falls due on a box left unspent for 1,051,200 blocks, one year on Y
 | `results/chain.txt` | Runs on a private YOLO test chain: first run, a full round trip, relay throughput, batch relays. That chain is not public, so its transaction ids cannot be looked up |
 | `results/mainnet.txt` | A full round trip between Ergo mainnet and the YOLO test chain, with a test token in place of wYOLO. The Ergo transaction ids can be checked on any Ergo explorer |
 
-The chain and mainnet runs, and the last two tables in `results/harness.txt`, used the relays as they were before one check was added: a submitted chain tree must now have the same value length setting as the relay's own, as well as the same digest, flags and key length. `relay_e_mainnet_v0.es` was deployed without that check and now has it.
+`results/harness.txt` was regenerated on 27 November 2026 from the contracts as they stand: 347 cases, all passing, and the cost and size tables. It covers the separate pause box, the fixed window cap, the burial and reward floors (`MIN_DIFF`), the removed limit on how far below the tip a parent may be, and the 5 ERG floor of Relay E. It does not cover a YOLO header at height 2,457,600 or above (about 2.3 years in), where Relay E's table size starts to grow: no such header exists yet, so that part of the schedule has been compiled and reviewed but never evaluated.
+
+`results/chain.txt` and `results/mainnet.txt` are runs of the contracts as they were before the audit fixes (pause height inside the Vault and the Pool, a cap that halved each year, a 720-block parent limit). They show that the design works end to end on real chains; they are not a test of the current files, which have not been run on a chain.
 
 ## Harness
 
-`harness/` holds the Scala test harnesses (sigmastate interpreter, no chain) and the Python drivers used for the chain runs. Each harness file's first lines give its run command. The header files (`*-headers-*.txt`) are real Ergo and YOLO headers.
+`harness/` holds the Scala test harnesses (sigmastate interpreter, no chain) and the Python drivers used for the chain runs. Each harness file's first lines give its run command. The header files (`*-headers-*.txt`) are real Ergo mainnet headers and headers of a private YOLO test chain; the two `*-headers-run.txt` files are 211 consecutive headers each, used for the cost and size tables.
 
 The chain drivers expect a local node and read keys from local files named in the scripts; adjust those paths before running them.

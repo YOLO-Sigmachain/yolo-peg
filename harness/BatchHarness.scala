@@ -9,7 +9,7 @@
 // Size is the serialized signed transaction: relay input with its context variables, a P2PK input with a
 // 56-byte proof, the relay output, a fee box and a change box.
 //
-// Run: scala-cli ... --main-class BatchHarness RelayHarness.scala PegHarness.scala BatchHarness.scala -- <dir>
+// Run: scala-cli ... --main-class BatchHarness RelayHarness.scala PegHarness.scala BatchHarness.scala -- <dir> <ergo fork headers> <ergo boundary headers> <yolo boundary headers> <ergo run> <yolo run>
 //      <ergo fork> <ergo boundary> <yolo boundary> <ergo run of 51+> <yolo run of 51+>
 
 import org.ergoplatform._
@@ -152,7 +152,14 @@ object BatchHarness {
     check("output creation height 81 blocks old", false, submitBatch(ry, s0, Seq(e1, e2), BB(outHeight = 919)).r)
     def deep(gap: Int): State = startAt(f(1924816)).copy(tipHeight = 1924816 + gap, tipId = Blake2b256("far".getBytes), tipWork = f(1924816).diff * 100000)
     check("first parent 720 below the tip", true, submitBatch(ry, deep(720), Seq(e1, e2)).r)
-    check("first parent 721 below the tip", false, submitBatch(ry, deep(721), Seq(e1, e2)).r)
+    check("first parent 721 below the tip (no limit: a deep fork can still be answered)", true, submitBatch(ry, deep(721), Seq(e1, e2)).r)
+    check("first parent 1,000,000 below the tip", true, submitBatch(ry, deep(1000000), Seq(e1, e2)).r)
+    // The reward looks at the last header of the batch only.
+    val srcY = Source.fromFile(dir + "/relay_y_batch_v0.es").mkString; assert(srcY.contains(minDiffZero))
+    def minY(d: BigInt) = compile(srcY.replace(minDiffZero, "bigInt(\"" + d + "\")"))
+    check("MIN_DIFF equal to the last header's difficulty: reward paid", true, submitBatch(minY(e2.diff), s0, Seq(e1, e2), BB(selfValue = 2000000000L, outValueDelta = -10000000L)).r)
+    check("MIN_DIFF one above the last header's difficulty: reward refused", false, submitBatch(minY(e2.diff + 1), s0, Seq(e1, e2), BB(selfValue = 2000000000L, outValueDelta = -10000000L)).r)
+    check("  same batch without the reward: still accepted", true, submitBatch(minY(e2.diff + 1), s0, Seq(e1, e2), BB(selfValue = 2000000000L)).r)
 
     println("\n== Relay Y batch: difficulty, real Ergo headers across a real change ==")
     val bs = ebnd
@@ -178,6 +185,17 @@ object BatchHarness {
     val yedge = y.find(h => h.height % 64 == 1).get; val yep = y.find(_.height == yedge.height - 1).get
     def yparent(d: BigInt): State = start(yep.id, yep.height, NBitsUtils.encodeCompactBits(d), d)
     check("YOLO boundary inside a batch, up 1.502x", false, submitBatch(re, yparent(rt(yedge.diff * 2 / 3 - yedge.diff / 1000)), y.filter(_.height >= yedge.height)).r)
+    // Relay E's floor is 5 ERG.
+    check("Relay E batch: reward once, box holds 6 ERG", true, submitBatch(re, startAt(y.head), Seq(y1, y2), BB(selfValue = 6000000000L, outValueDelta = -10000000L)).r)
+    check("Relay E batch: reward when the box holds floor + reward", true, submitBatch(re, startAt(y.head), Seq(y1, y2), BB(selfValue = 5010000000L, outValueDelta = -10000000L)).r)
+    check("Relay E batch: reward when the box holds one nano less", false, submitBatch(re, startAt(y.head), Seq(y1, y2), BB(selfValue = 5009999999L, outValueDelta = -10000000L)).r)
+    check("Relay E batch: reward twice", false, submitBatch(re, startAt(y.head), Seq(y1, y2), BB(selfValue = 6000000000L, outValueDelta = -20000000L)).r)
+    val srcEb = Source.fromFile(dir + "/relay_e_batch_v0.es").mkString; assert(srcEb.contains(minDiffZero))
+    val reAbove = compile(srcEb.replace(minDiffZero, "bigInt(\"" + (y2.diff + 1) + "\")"))
+    check("Relay E batch: MIN_DIFF one above the last header's difficulty, reward refused", false, submitBatch(reAbove, startAt(y.head), Seq(y1, y2), BB(selfValue = 6000000000L, outValueDelta = -10000000L)).r)
+    check("Relay E batch:   same batch without the reward", true, submitBatch(reAbove, startAt(y.head), Seq(y1, y2), BB(selfValue = 6000000000L)).r)
+    def ydeep(gap: Int): State = startAt(y.head).copy(tipHeight = y.head.height + gap, tipId = Blake2b256("far".getBytes), tipWork = y.head.diff * 100000)
+    check("Relay E batch: first parent 1,000,000 below the tip", true, submitBatch(re, ydeep(1000000), Seq(y1, y2)).r)
     check("Relay E batch given Ergo headers", false, submitBatch(re, startAt(f(1924816)), Seq(e1, e2)).r)
     check("Relay Y batch given YOLO headers", false, submitBatch(ry, startAt(y.head), Seq(y1, y2)).r)
 

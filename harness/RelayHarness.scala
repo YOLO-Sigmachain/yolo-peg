@@ -30,6 +30,7 @@ object RelayHarness {
   type Prover = BatchAVLProver[Digest32, Blake2b256.type]
   val G = CSigmaDslBuilder
   val COST_LIMIT = 1000000L   // YOLO's relay limit for one transaction
+  val minDiffZero = "bigInt(\"0\")"   // the MIN_DIFF placeholder as it stands in the .es files
 
   def hex(b: Array[Byte]): String = b.map("%02x".format(_)).mkString
   def unhex(s: String): Array[Byte] = s.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
@@ -241,7 +242,16 @@ object RelayHarness {
     val p = f(1924816); val child = f(1924817)
     def deep(gap: Int): State = startAt(p).copy(tipHeight = p.height + gap, tipId = Blake2b256("far tip".getBytes), tipWork = p.diff * 100000)
     check("parent 720 below the tip (side branch, tip stays)", true, submit(relayTree, deep(720), child)._1)
-    check("parent 721 below the tip", false, submit(relayTree, deep(721), child)._1)
+    check("parent 721 below the tip (no limit: a deep fork can still be answered)", true, submit(relayTree, deep(721), child)._1)
+    check("parent 1,000,000 below the tip", true, submit(relayTree, deep(1000000), child)._1)
+
+    println("\n== Relay Y: no reward for a header below MIN_DIFF ==")
+    val relaySrc = Source.fromFile(dir + "/relay_y_v0.es").mkString
+    def withMinDiff(src: String, d: BigInt): String = { assert(src.contains(minDiffZero)); src.replace(minDiffZero, "bigInt(\"" + d + "\")") }
+    val atDiff = compile(withMinDiff(relaySrc, child.diff)); val aboveDiff = compile(withMinDiff(relaySrc, child.diff + 1))
+    check("MIN_DIFF equal to the header's difficulty: reward paid", true, submit(atDiff, s0, child, Bend(selfValue = 2 * FLOOR, outValueDelta = -REWARD))._1)
+    check("MIN_DIFF one above the header's difficulty: reward refused", false, submit(aboveDiff, s0, child, Bend(selfValue = 2 * FLOOR, outValueDelta = -REWARD))._1)
+    check("  same header without the reward: still accepted", true, submit(aboveDiff, s0, child, Bend(selfValue = 2 * FLOOR))._1)
 
     println("\n== Relay Y: difficulty rule, real headers across a real change ==")
     var sb = startAt(b(1924988))
@@ -333,6 +343,11 @@ object RelayHarness {
     check("box that is in the state but under another script", false, read(relayBox(true, enough), true, nBytes, nKey))
     // fake box bytes hidden as the value of another key cannot pass: the key is derived from the bytes given
     check("real key's proof with other box bytes", false, read(relayBox(true, enough), true, ErgoBox.sigmaSerializer.toBytes(forged), lockId))
+    // MIN_DIFF at twice the header's difficulty: the header needs 30 times MIN_DIFF on top, not 30 times its own.
+    val readFloor = compile(src.replace(minDiffZero, "bigInt(\"" + (hd.diff * 2) + "\")"))
+    check("MIN_DIFF twice the header's difficulty: 30 blocks of the header's own work is not enough", false, read(relayBox(true, enough), true, lockBytes, lockId, readFloor))
+    check("  30 times MIN_DIFF on top", true, read(relayBox(true, cum + hd.diff * 60), true, lockBytes, lockId, readFloor))
+    check("  one unit short of that", false, read(relayBox(true, cum + hd.diff * 60 - 1), true, lockBytes, lockId, readFloor))
 
 
     // ================= reading side, real state proofs from a node =================

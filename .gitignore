@@ -6,3 +6,6 @@
 run-state*.json
 mainnet-state.json
 spec.json
+
+# Audit reports (local only)
+audits/
