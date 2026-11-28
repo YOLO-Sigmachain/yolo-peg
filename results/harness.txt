@@ -1,4 +1,4 @@
-Generated on 27 November 2026 from the contracts as they stand after the audit fixes.
+Generated on 28 November 2026 from the contracts as they stand after the audit fixes and the 10,044 YOLO cap.
 Sigma 6.0.7 interpreter, no chain. Each harness file's first lines give its run command.
 
 ==============================================================================
@@ -102,12 +102,12 @@ Vault, Pool and pause box: harness cases
 vault_v0 tree: 853 bytes; pool_v0 tree: 943 bytes; pause_v0 tree: 271 bytes
 
 == Vault: lock ==
-PASS | accept | lock 10,044 YOLO (the most allowed: half the cap)                  | cost    181 | true 
-PASS | accept | lock 6,000 YOLO                                                    | cost    181 | true 
-PASS | accept | lock 10,044 YOLO                                                   | cost    184 | true 
+PASS | accept | lock 5,022 YOLO (the most allowed: half the cap)                   | cost    181 | true 
+PASS | accept | lock 3,000 YOLO                                                    | cost    181 | true 
+PASS | accept | lock 5,022 YOLO                                                    | cost    184 | true 
 PASS | reject | lock one nano over half the cap                                    | cost    101 | script is false 
-PASS | accept | lock 10,044 in year two (the cap does not fall with the reward)    | cost    184 | true 
-PASS | accept | lock 10,044 in year eight                                          | cost    184 | true 
+PASS | accept | lock 5,022 in year two (the cap does not fall with the reward)     | cost    184 | true 
+PASS | accept | lock 5,022 in year eight                                           | cost    184 | true 
 PASS | reject | lock one nano over half the cap in year eight                      | cost    101 | script is false 
 PASS | accept | lock with a stray data input (none is read)                        | cost    184 | true 
 PASS | accept | lock exactly 1 YOLO (the minimum)                                  | cost    184 | true 
@@ -138,15 +138,15 @@ PASS | reject | claim of a lock number that does not exist                      
 PASS | reject | claim that also changes the returns tree                           | cost    719 | script is false 
 PASS | reject | claim that changes the return number                               | cost    726 | script is false 
 PASS | reject | claim moves the Pool to another script                             | cost     75 | script is false 
-PASS | reject | claim drops the Pool NFT                                           | cost     -1 | error: ArrayIndexOutOfBoundsException Index 1 out of bounds for length 1 
+PASS | reject | claim drops the Pool NFT                                           | cost     -1 | error: ArrayIndexOutOfBoundsException  
 PASS | reject | claim swaps the Pool's token for another                           | cost     94 | script is false 
 PASS | reject | claim reduces the Pool's ERG                                       | cost     99 | script is false 
 PASS | reject | claim starts its cap window 21 blocks in the past                  | cost    658 | script is false 
-PASS | accept | claim lock 0: 10,044 wYOLO                                         | cost    726 | true 
+PASS | accept | claim lock 0: 5,022 wYOLO                                          | cost    726 | true 
 PASS | reject | claim lock 0 a second time                                         | cost     -1 | error: NoSuchElementException None.get 
-PASS | accept | claim lock 1 (6,000) with the relay in YOLO's year two: the cap is still 20,088 | cost    720 | true 
-PASS | accept | claim lock 2 (10,044) in the same window: exactly 20,088           | cost    722 | true 
-PASS | reject | claim lock 1 (6,000) in the same window: 26,088 is over the 20,088 cap | cost    659 | script is false 
+PASS | accept | claim lock 1 (3,000) with the relay in YOLO's year two: the cap is still 10,044 | cost    720 | true 
+PASS | accept | claim lock 2 (5,022) in the same window: exactly 10,044            | cost    722 | true 
+PASS | reject | claim lock 1 (3,000) in the same window: 13,044 is over the 10,044 cap | cost    659 | script is false 
 PASS | reject | claim lock 1 on the last block of the window                       | cost    659 | script is false 
 PASS | reject | after 5 idle days: window start set in the past, to take a missed day's cap | cost    658 | script is false 
 PASS | accept | claim lock 1 on the first block of the next window                 | cost    727 | true 
@@ -154,8 +154,8 @@ PASS | reject | claim lock 2 again in a fresh window, where the cap would allow 
 PASS | reject | claim lock 0 again in a fresh window, where the cap would allow it | cost     -1 | error: NoSuchElementException None.get 
 
 == Pool: return ==
-PASS | accept | return 4,000 wYOLO                                                 | cost    217 | true 
-PASS | accept | return 10,044 wYOLO (the most allowed), with no data input         | cost    217 | true 
+PASS | accept | return 2,000 wYOLO                                                 | cost    217 | true 
+PASS | accept | return 5,022 wYOLO (the most allowed), with no data input          | cost    217 | true 
 PASS | reject | return one unit over half the cap                                  | cost    136 | script is false 
 PASS | accept | return with a stray data input (none is read, so a stalled relay cannot block a return) | cost    220 | true 
 PASS | reject | return below the minimum                                           | cost    134 | script is false 
@@ -179,25 +179,25 @@ PASS | reject | release with no pause box among the data inputs                 
 PASS | reject | release with a second data input that is not the pause box         | cost    414 | script is false 
 PASS | reject | release with the relay and the pause box in the wrong order        | cost     -1 | error: NoSuchElementException None.get 
 PASS | reject | release against a Pool box that is not in the state                | cost     -1 | error: NoSuchElementException None.get 
-PASS | reject | release against a look-alike box without the Pool NFT              | cost    452 | script is false 
+PASS | reject | release against a look-alike box without the Pool NFT              | cost    455 | script is false 
 PASS | reject | release of a return number that does not exist                     | cost     -1 | error: NoSuchElementException None.get 
 PASS | reject | release that also changes the locks tree                           | cost    645 | script is false 
 PASS | reject | release moves the Vault to another script                          | cost     52 | script is false 
 PASS | reject | release drops the Vault NFT                                        | cost     60 | script is false 
 PASS | reject | release starts its cap window 81 blocks in the past                | cost    627 | script is false 
-PASS | accept | release return 0: 4,000 YOLO                                       | cost    695 | true 
+PASS | accept | release return 0: 2,000 YOLO                                       | cost    695 | true 
 PASS | reject | release return 0 a second time                                     | cost     -1 | error: NoSuchElementException None.get 
-PASS | accept | release return 1 (10,044) in the same window: 14,044 used          | cost    689 | true 
-      books after the round trip: Vault holds 12044 YOLO; wYOLO outside the Pool 12044
+PASS | accept | release return 1 (5,022) in the same window: 7,022 used            | cost    689 | true 
+      books after the round trip: Vault holds 6022 YOLO; wYOLO outside the Pool 6022
 
 == Pause, as the Vault and the Pool read it ==
-PASS | accept | Vault: a release with the pause box at 0                           | cost    691 | true 
+PASS | accept | Vault: a release with the pause box at 0                           | cost    692 | true 
 PASS | reject | Vault: release while paused                                        | cost    430 | script is false 
 PASS | reject | Vault: release on the last paused block                            | cost    430 | script is false 
-PASS | accept | Vault: release on the first block after the pause ends by itself   | cost    691 | true 
+PASS | accept | Vault: release on the first block after the pause ends by itself   | cost    692 | true 
 PASS | reject | Vault: release while paused, pause box left out                    | cost     -1 | error: ArrayIndexOutOfBoundsException  
 PASS | reject | Vault: release while paused, reading an unpaused look-alike without the pause NFT | cost    418 | script is false 
-PASS | accept | Vault: release with the pause switched off for good (-1)           | cost    691 | true 
+PASS | accept | Vault: release with the pause switched off for good (-1)           | cost    692 | true 
 PASS | accept | Vault: lock while paused (no data input, still works)              | cost    184 | true 
 PASS | accept | Vault: lock with the output's creation height 80 blocks old (allowed) | cost    184 | true 
 PASS | reject | Vault: lock with the output's creation height 81 blocks old        | cost     73 | script is false 

@@ -18,7 +18,7 @@
   //
   // Box:
   //   value          nanoYOLO. May fall by REWARD on an update that moves the tip, and
-  //                  only while it stays at or above FLOOR; otherwise it may only rise.
+  //                  only while it stays at or above FLOOR; otherwise it may not fall.
   //   tokens         carried unchanged. vault_v0.es recognises this box by tokens(0)
   //                  being its RELAY_NFT; this script does not check it.
   //   R4 AvlTree     the tip's chain tree: header id -> height (8 bytes), for the tip and
@@ -55,15 +55,15 @@
   //////////////////////////////////////////////////////////
 
   val EPOCH        = 128L   // the length of Ergo's difficulty epoch, in blocks
-  // REWARD: 0.01 YOLO, paid to whoever moves the tip. The value is a placeholder, set when the
-  // contract is deployed.
-  // FLOOR: 1 YOLO. The reward is never paid if it would take the box below this, so the box
+  // REWARD: nanoYOLO paid to whoever moves the tip. The value shown is a placeholder; the
+  // real one is whatever reward is meant to be paid per tip move.
+  // FLOOR: nanoYOLO. The reward is never paid if it would take the box below this, so the box
   // always keeps value of its own to cover storage rent.
   val REWARD       = 10000000L
   val FLOOR        = 1000000000L
   // No reward is paid for a header whose difficulty is below this, so a fork that has
   // walked its difficulty down cannot empty the box with cheap headers. 0 is a
-  // placeholder with no effect; set it at deployment to a fraction of the difficulty at
+  // placeholder with no effect; the real value must be a fraction of the difficulty at
   // the first header.
   val MIN_DIFF     = bigInt("0")
   val FRESH        = 80            // successor's creation height: within this many blocks of now

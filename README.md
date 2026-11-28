@@ -10,8 +10,8 @@ Each `.es` file opens with notes on what its box holds and how each transaction 
 
 | File | Chain | What | Tree bytes | blake2b256 of the tree |
 |---|---|---|---|---|
-| `vault_v0.es` | YOLO | The Vault: holds all locked YOLO. Lock, release | 789 | `4ab10d26d2bc135e51e7a400a64522e5ea044ba27a4c7371fa867be0cb6ee78c` |
-| `pool_v0.es` | Ergo | The Pool: holds all wYOLO not in circulation. Return, claim | 879 | `2ca8714707564eb283e82a8172fd2ff5b1e810c2e2cd73efcf99980906874044` |
+| `vault_v0.es` | YOLO | The Vault: holds all locked YOLO. Lock, release | 789 | `e747a369e1d51eddce321307757870e7e958024286f9b144a86e3dfe052b5ec2` |
+| `pool_v0.es` | Ergo | The Pool: holds all wYOLO not in circulation. Return, claim | 879 | `bec8f258a01729b8135793d4084fb172b77b7b729005ecf12361c7b24a57f6cb` |
 | `pause_v0.es` | both | The pause switch: one box on each chain, read by the Vault before a release and by the Pool before a claim. Two of three keys set it | 201 (YOLO), 200 (Ergo) | `051ff9fc998ca0a2650c7a23f5e42a9c929924bb6bb7d14efc390bf51b3a6ae5` (YOLO, `MAX_PAUSE_BLOCKS=20160L`), `c8effeb2ae66632b2294d2c92b825c59e1815ecb980e9bea20f7ea01286059e5` (Ergo, `5040L`) |
 | `relay_y_v0.es` | YOLO | Relay Y: records Ergo headers, one per transaction | 568 | `c260d360b7a6f81da9c96112c55787343accde44134503628d55d510c3c01230` |
 | `relay_y_batch_v0.es` | YOLO | Relay Y taking N headers per transaction | 856 | `9b1ef11e8a149a9f1bac4a4f95a4abfa8be2bccfbf555e1ba562e7fc1000f099` |
@@ -42,7 +42,7 @@ The contracts do not check any of the following. Each has to be done, and shown 
 | `SIGNER_1` to `SIGNER_3` | `pause_v0.es` | Three different keys. The placeholder is one public test key three times (its private key is 1); two equal keys would let one signer pass. |
 | `MAX_PAUSE_BLOCKS` | `pause_v0.es` | `20160L` for the box on YOLO, `5040L` for the box on Ergo: one week on each. The file does not compile until it is given, for example `Compile6.scala -- pause_v0.es MAX_PAUSE_BLOCKS=20160L`. |
 | `MIN_DIFF` | Vault, Pool, `relay_read_v0.es`, four relays | A fraction of the other chain's difficulty at the relay's first header. It is 0 now, which switches off the burial floor and the reward floor. Too high a value delays every payout. |
-| `LIMIT` | Vault, Pool | The same amount in both (20,088 YOLO a window). |
+| `LIMIT` | Vault, Pool | The same amount in both (10,044 YOLO a window, a tenth of a day's miner reward in the first year). |
 | `REWARD` | relays | The reward size; 0.01 is a placeholder. |
 
 **Start state**
@@ -71,7 +71,7 @@ Storage rent falls due on a box left unspent for 1,051,200 blocks, one year on Y
 | `results/chain.txt` | Runs on a private YOLO test chain: first run, a full round trip, relay throughput, batch relays. That chain is not public, so its transaction ids cannot be looked up |
 | `results/mainnet.txt` | A full round trip between Ergo mainnet and the YOLO test chain, with a test token in place of wYOLO. The Ergo transaction ids can be checked on any Ergo explorer |
 
-`results/harness.txt` was regenerated on 27 November 2026 from the contracts as they stand: 347 cases, all passing, and the cost and size tables. It covers the separate pause box, the fixed window cap, the burial and reward floors (`MIN_DIFF`), the removed limit on how far below the tip a parent may be, and the 5 ERG floor of Relay E. It does not cover a YOLO header at height 2,457,600 or above (about 2.3 years in), where Relay E's table size starts to grow: no such header exists yet, so that part of the schedule has been compiled and reviewed but never evaluated.
+`results/harness.txt` was regenerated on 28 November 2026 from the contracts as they stand: 347 cases, all passing, and the cost and size tables. It covers the separate pause box, the fixed window cap, the burial and reward floors (`MIN_DIFF`), the removed limit on how far below the tip a parent may be, and the 5 ERG floor of Relay E. It does not cover a YOLO header at height 2,457,600 or above (about 2.3 years in), where Relay E's table size starts to grow: no such header exists yet, so that part of the schedule has been compiled and reviewed but never evaluated.
 
 `results/chain.txt` and `results/mainnet.txt` are runs of the contracts as they were before the audit fixes (pause height inside the Vault and the Pool, a cap that halved each year, a 720-block parent limit). They show that the design works end to end on real chains; they are not a test of the current files, which have not been run on a chain.
 

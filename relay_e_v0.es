@@ -21,7 +21,7 @@
   // Box:
   //   value          nanoERG. May fall by REWARD when a header moves the tip, but never
   //                  below FLOOR; otherwise it may not fall. Anyone may add to it.
-  //                  Create the box with more than FLOOR, which is sized to cover
+  //                  Create the box with more than FLOOR, which is meant to cover
   //                  Ergo's storage rent.
   //   tokens         carried unchanged. pool_v0.es recognises this box by tokens(0)
   //                  being its RELAY_NFT; this script does not check it.
@@ -45,11 +45,11 @@
   //                work as bytes. Variable 2 is not read.
   //   Checked here: the header's id is blake2b256 of its bytes and its proof of work
   //   holds; its parent is in R5, exactly one height below it, however far below the
-  //   tip that parent is; its difficulty is within bounds
-  //   of the parent's; R5 gains exactly its row; R4, R6, R7 and R8 move to it if its
-  //   cumulative work beats R8, else stay unchanged; the successor keeps the script
-  //   and tokens, holds no less than this box's value less any reward, and has a
-  //   creation height within FRESH blocks of HEIGHT.
+  //   tip that parent is; its difficulty is within bounds of the parent's; R5 gains
+  //   exactly its row; R4, R6, R7 and R8 move to it if its cumulative work beats R8,
+  //   else stay unchanged; the successor keeps the script and tokens, holds no less
+  //   than this box's value less any reward, and has a creation height within FRESH
+  //   blocks of HEIGHT.
   //
   // Nuance: forks are recorded as well, so a heavier fork can later take the tip and
   // replace R4 with its own chain tree; a header can leave R4 that way. An AVL insert
@@ -58,22 +58,20 @@
 
   val EPOCH        = 64L    // blocks in one difficulty period
   // Paid out of the box when a header moves the tip; the script does not say to whom.
-  // 10000000 nanoERG is 0.01 ERG, a placeholder; the size is set at deployment.
+  // 10000000 nanoERG is 0.01 ERG; the value shown is a placeholder, not the intended size.
   val REWARD       = 10000000L
   // The box never pays a reward that would take it below this, so a reward alone
-  // never drains it. 5 ERG: storage rent on a box of this size is about 2 ERG for
-  // each four years it is left unspent. It protects a box created with more than
-  // this; it adds nothing to a box created with less.
+  // never drains it. 5 ERG here. It protects a box created with more than this; it
+  // adds nothing to a box created with less.
   val FLOOR        = 5000000000L
   // No reward is paid for a header whose difficulty is below this, so a fork that has
   // walked its difficulty down cannot empty the box with cheap headers. 0 is a
-  // placeholder with no effect; set it at deployment to a fraction of the difficulty at
-  // the first header.
+  // placeholder with no effect; the real value must be a fraction of the difficulty at
+  // the first header recorded.
   val MIN_DIFF     = bigInt("0")
-  // Autolykos2's table size N for each step of its schedule, as the YOLO node computes
-  // it (AutolykosPowScheme.calcN): 2^26 while height / 4 is below 614,400, then 5% more
-  // (N / 100 * 105) at 614,400 and at every 51,200 after it, up to 4,198,400. Entry 0 is
-  // 2^26 and entry 71, the last, is 2,143,944,600.
+  // Autolykos2's table size N for each step of its schedule: 2^26 while height / 4 is
+  // below 614,400, then 5% more (N / 100 * 105) at 614,400 and at every 51,200 after
+  // it, up to 4,198,400. Entry 0 is 2^26 and entry 71, the last, is 2,143,944,600.
   val N_TABLE = Coll(
     67108864, 70464240, 73987410, 77686770, 81571035, 85649550,
     89931975, 94428495, 99149820, 104107290, 109312560, 114778125,
@@ -101,8 +99,7 @@
   //    Global.powHit rather than Header.checkPow, because the height input used is
   //    height / 4, not the height itself. N, the Autolykos2 table size, is read from
   //    N_TABLE at the step that height / 4 has reached. q is the order of the secp256k1
-  //    group; the hit must be below q divided by the difficulty, as the YOLO node
-  //    requires.
+  //    group; the hit must be below q divided by the difficulty.
   val hb       = getVar[Coll[Byte]](1).get
   val hdr      = Global.deserializeTo[Header](hb)
   val id       = blake2b256(hb)
@@ -178,9 +175,9 @@
 
   // 6. The box stays itself: same script, same tokens. Its value may drop by one
   //    REWARD, and only when this header moves the tip, its difficulty is at least
-  //    MIN_DIFF and the box stays at or above FLOOR. Anyone may add value while submitting. The creation height must be
-  //    current: every update then restarts the storage-rent clock, and nobody can keep
-  //    the box looking old so that rent falls due.
+  //    MIN_DIFF and the box stays at or above FLOOR. Anyone may add value while
+  //    submitting. The creation height must be current: every update then restarts the
+  //    storage-rent clock, and nobody can keep the box looking old so that rent falls due.
   val reward = if (cumWork > tipWork && diff >= MIN_DIFF && SELF.value - REWARD >= FLOOR) REWARD else 0L
   val selfOk = out.propositionBytes == SELF.propositionBytes &&
                out.tokens == SELF.tokens &&

@@ -68,11 +68,12 @@
   val REWARD       = 10000000L     // 0.01 YOLO, paid at most once per tip-moving transaction
   val FLOOR        = 1000000000L   // 1 YOLO; no reward is paid if it would leave less than this
   // No reward is paid for a header whose difficulty is below this, so a fork that has
-  // walked its difficulty down cannot empty the box with cheap headers. 0 is a
-  // placeholder with no effect; set it at deployment to a fraction of the difficulty at
-  // the first header.
+  // walked its difficulty down cannot empty the box with cheap headers. The 0 shown is a
+  // placeholder with no effect; the real value must be a fraction of the difficulty at
+  // the first header the relay records.
   val MIN_DIFF     = bigInt("0")
-  val FRESH        = 80     // the successor's creation height may be at most this far below HEIGHT
+  // The successor's creation height may be at most this many blocks below HEIGHT.
+  val FRESH        = 80
 
   val bestChain  = SELF.R4[AvlTree].get
   val allHeaders = SELF.R5[AvlTree].get

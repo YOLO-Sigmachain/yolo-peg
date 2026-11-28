@@ -3,9 +3,6 @@
   // relay_e_mainnet_v0.es — YOLO's block headers, recorded on Ergo
   //////////////////////////////////////////////////////////
   // Author: cannonQ (2026)
-  // This file no longer matches the box created on Ergo mainnet in the test run of
-  // results/mainnet.txt. It now has the checks of relay_e_v0.es with REWARD 0 and no
-  // MIN_DIFF, and it also requires the successor to hold at least FLOOR.
   // Based on kushti's Bitcoin relay, BtcRelay.es in ross-weir/ergohack-sidechain (CC0).
   //
   // A box on Ergo that keeps a record of YOLO block headers, so that a contract on Ergo
@@ -16,11 +13,10 @@
   // this box as a data input to prove that the Vault on YOLO recorded a lock.
   //
   // Box:
-  //   value          nanoERG. May fall by REWARD on a header that moves the tip, and only
-  //                  if the box keeps at least FLOOR; otherwise it may not fall. REWARD is
-  //                  0, so the value never falls. Anyone may add to it. The
-  //                  successor must hold at least FLOOR, which is sized to cover
-  //                  Ergo's storage rent, so a box created with less has to be
+  //   value          nanoERG. The successor must hold at least FLOOR, which is sized to
+  //                  cover Ergo's storage rent, and may fall below this box's value only
+  //                  by the reward paid out. REWARD is 0, so in practice the value never
+  //                  falls. Anyone may add to it. A box holding less than FLOOR has to be
   //                  topped up by whoever submits the next header.
   //   tokens         carried unchanged. pool_v0.es recognises this box by tokens(0) being
   //                  its RELAY_NFT; this script does not check it.
@@ -44,11 +40,12 @@
   //                work as bytes. Variable 2 is not read.
   //   Checked here: the header's id is the hash of its bytes and its proof of work meets
   //   its own nBits; its height is one above the parent's, however far below the tip
-  //   the parent is; nBits is unchanged inside a
-  //   difficulty period and moves within the bound after one; the given tree is the
+  //   the parent is; nBits is unchanged inside a difficulty period and moves within
+  //   the bound after one; the given tree is the
   //   parent's chain tree; R5 gains exactly the new row; the tip fields move to this
   //   header on strictly more work and are otherwise unchanged; same script and tokens;
-  //   value not reduced and at least FLOOR; creation height within FRESH blocks of HEIGHT.
+  //   value falls by no more than the reward and is at least FLOOR; creation height within
+  //   FRESH blocks of HEIGHT.
   //
   // Nuance: each header's chain tree is its parent's plus itself, so it holds exactly
   // that header's branch. Only the tip's tree sits in R4; every other branch is kept as
@@ -62,10 +59,9 @@
   // 5 ERG, the least the successor may hold: storage rent on a box of this size is
   // about 2 ERG for each four years it is left unspent.
   val FLOOR        = 5000000000L
-  // Autolykos2's table size N for each step of its schedule, as the YOLO node computes
-  // it (AutolykosPowScheme.calcN): 2^26 while height / 4 is below 614,400, then 5% more
-  // (N / 100 * 105) at 614,400 and at every 51,200 after it, up to 4,198,400. Entry 0 is
-  // 2^26 and entry 71, the last, is 2,143,944,600.
+  // Autolykos2's table size N for each step of its schedule: 2^26 while height / 4 is
+  // below 614,400, then 5% more (N / 100 * 105) at 614,400 and at every 51,200 after it,
+  // up to 4,198,400. Entry 0 is 2^26 and entry 71, the last, is 2,143,944,600.
   val N_TABLE = Coll(
     67108864, 70464240, 73987410, 77686770, 81571035, 85649550,
     89931975, 94428495, 99149820, 104107290, 109312560, 114778125,
@@ -136,8 +132,8 @@
 
   // 4. Record the header: extend the parent's chain tree, and add a row to the
   //    all-headers tree. The supplied tree must match the digest in the parent's row and
-  //    have the same flags, key length and value length as R4. Inserting an id already in R5 fails, so
-  //    no header is recorded twice.
+  //    have the same flags, key length and value length as R4. Inserting an id already
+  //    in R5 fails, so no header is recorded twice.
   val cumWork       = parentCumWork + diff
   val cumWorkBytes  = getVar[Coll[Byte]](7).get
   val heightBytes   = longToByteArray(hdr.height.toLong)
@@ -168,8 +164,8 @@
 
   // 6. The box stays itself: same script, same tokens. Its value may drop by one reward,
   //    and only when this header moves the tip and the box keeps at least FLOOR; the
-  //    successor must hold at least FLOOR in every case. Anyone
-  //    may add value while submitting. The creation height must be recent, so every
+  //    successor must hold at least FLOOR in every case. Anyone may add value while
+  //    submitting. The creation height must be recent, so every
   //    update restarts the storage-rent clock and nobody can keep the box looking old
   //    so that rent falls due.
   val reward = if (cumWork > tipWork && SELF.value - REWARD >= FLOOR) REWARD else 0L

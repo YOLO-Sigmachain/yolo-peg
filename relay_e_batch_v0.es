@@ -17,9 +17,8 @@
   //
   // Box:
   //   value          nanoERG. May fall by at most REWARD, and only when a batch moves
-  //                  the tip and the box keeps at least FLOOR; anyone may add to it.
-  //                  Create the box with more than FLOOR, which is sized to cover
-  //                  Ergo's storage rent.
+  //                  the tip and the box would still hold at least FLOOR; anyone may
+  //                  add to it.
   //   tokens         carried unchanged. pool_v0.es recognises this box by tokens(0)
   //                  being its RELAY_NFT; this script does not check which tokens.
   //   R4 AvlTree     the best chain: the tip's chain tree, header id -> height (8 bytes),
@@ -47,13 +46,14 @@
   //                7 N cumulative works, as bytes,
   //                8 N chain-tree digests: digest i is the tree after header i.
   //   Checked here: N is at least 1 and variables 5, 7 and 8 hold N entries each; header
-  //   0's parent is in R5, however far below the tip it is; the given parent
-  //   tree has the parent's digest and R4's flags, key and value length; every header hashes to
-  //   its id, passes YOLO's proof of work, is the child of the header before it at one
-  //   height above, keeps the difficulty bound, and has the work and digest given for
-  //   it; R5 gains exactly the N rows; R4 and R6 to R8 move to the last header if its
-  //   work beats R8, and are unchanged otherwise; same script and tokens, value no lower
-  //   than this box's less any reward, creation height within FRESH blocks of HEIGHT.
+  //   0's parent is in R5, however far below the tip it is; the given parent tree has
+  //   the parent's digest and R4's flags, key length and value length; every header
+  //   hashes to its id, passes YOLO's proof of work, is the child of the header before
+  //   it at one height above, keeps the difficulty bound, and has the work and digest
+  //   given for it; R5 gains exactly the N rows; R4 and R6 to R8 move to the last
+  //   header if its work beats R8, and are unchanged otherwise; same script and
+  //   tokens, value no lower than this box's less any reward, creation height no more
+  //   than FRESH blocks below HEIGHT.
   //
   // Nuance: inserting a key already in an AvlTree fails, so a header the box holds
   // cannot be submitted again, nor appear twice in a batch. A batch earns one REWARD
@@ -64,19 +64,17 @@
   val q            = unsignedBigInt("115792089237316195423570985008687907852837564279074904382605163141518161494337")
   // nanoERG the box may give up when a batch moves the tip (0.01 ERG).
   val REWARD       = 10000000L
-  // No reward is paid if it would leave the box below this (5 ERG: storage rent on a
-  // box of this size is about 2.4 ERG for each four years it is left unspent). It
-  // protects a box created with more than this; it adds nothing to one created with less.
+  // No reward is paid if it would leave the box below this (5 ERG). A box that holds
+  // less than this to begin with is never paid a reward.
   val FLOOR        = 5000000000L
-  // No reward is paid for a header whose difficulty is below this, so a fork that has
-  // walked its difficulty down cannot empty the box with cheap headers. 0 is a
-  // placeholder with no effect; set it at deployment to a fraction of the difficulty at
-  // the first header.
+  // No reward is paid when the batch's last header has a difficulty below this, so a
+  // fork that has walked its difficulty down cannot empty the box with cheap headers.
+  // 0 is a placeholder with no effect; the real value must be a difficulty.
   val MIN_DIFF     = bigInt("0")
-  // Autolykos2's table size N for each step of its schedule, as the YOLO node computes
-  // it (AutolykosPowScheme.calcN): 2^26 while height / 4 is below 614,400, then 5% more
-  // (N / 100 * 105) at 614,400 and at every 51,200 after it, up to 4,198,400. Entry 0 is
-  // 2^26 and entry 71, the last, is 2,143,944,600.
+  // Autolykos2's table size N at each step of its schedule: 2^26 while height / 4 is
+  // below 614,400, then 5% more (the previous N / 100 * 105) at 614,400 and at every
+  // 51,200 after it, up to 4,198,400. Entry 0 is 2^26 and entry 71, the last, is
+  // 2,143,944,600.
   val N_TABLE = Coll(
     67108864, 70464240, 73987410, 77686770, 81571035, 85649550,
     89931975, 94428495, 99149820, 104107290, 109312560, 114778125,
@@ -90,7 +88,7 @@
     935396280, 982166010, 1031274300, 1082838015, 1136979900, 1193828895,
     1253520240, 1316196210, 1382006010, 1451106300, 1523661615, 1599844680,
     1679836830, 1763828640, 1852020030, 1944621000, 2041852050, 2143944600)
-  // The successor's creation height must be within this many blocks of HEIGHT.
+  // The successor's creation height may be at most this many blocks below HEIGHT.
   val FRESH        = 80
 
   val bestChain  = SELF.R4[AvlTree].get
@@ -111,9 +109,9 @@
 
   // The parent of header 0 is a header this box already holds.
   // There is no limit on how far below the tip a parent may be. A header on an old
-  // branch still needs real proof of work, is recorded in R5 only, and moves the tip
-  // only if its branch has strictly more work. A limit of any size would let a fork
-  // that got that far ahead shut the heavier chain out for good.
+  // branch still needs real proof of work, and moves the tip only if its branch has
+  // strictly more work. A limit of any size would let a fork that got that far ahead
+  // shut a heavier chain out for good.
   // The given parent tree must have the digest stored in the parent's row, and R4's flags,
   // key length and value length: the digest alone does not fix a tree's settings.
   val parentData        = allHeaders.get(hdrs(0).parentId, getVar[Coll[Byte]](3).get).get

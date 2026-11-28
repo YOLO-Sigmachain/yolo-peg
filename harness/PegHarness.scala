@@ -24,7 +24,7 @@ object PegHarness {
   val YOLO = 1000000000L
   val SUPPLY = 177291451L * YOLO
   val SEED = YOLO                      // YOLO the Vault box starts with, to exist at all
-  val LIMIT = 20088L * YOLO            // the window cap, fixed for the life of the box
+  val LIMIT = 10044L * YOLO            // the window cap, fixed for the life of the box
 
   val vaultNft = Blake2b256("vault nft".getBytes); val poolNft = Blake2b256("pool nft".getBytes)
   val relayYNft = Blake2b256("relay y nft".getBytes); val relayENft = Blake2b256("relay e nft".getBytes)
@@ -233,13 +233,13 @@ object PegHarness {
     var pool = S(Vector(), Vector(), 0, 0, 0, SUPPLY + 1)
 
     println("\n== Vault: lock ==")
-    var r = add(V, vault, 10044 * YOLO, rec); check("lock 10,044 YOLO (the most allowed: half the cap)", true, r._1); vault = r._2
-    r = add(V, vault, 6000 * YOLO, rec); check("lock 6,000 YOLO", true, r._1); vault = r._2
-    r = add(V, vault, 10044 * YOLO, rec); check("lock 10,044 YOLO", true, r._1); vault = r._2
-    check("lock one nano over half the cap", false, add(V, vault, 10044 * YOLO + 1, rec)._1)
-    check("lock 10,044 in year two (the cap does not fall with the reward)", true, add(V, vault, 10044 * YOLO, rec, height = 1051200)._1)
-    check("lock 10,044 in year eight", true, add(V, vault, 10044 * YOLO, rec, height = 1051200 * 7 + 5)._1)
-    check("lock one nano over half the cap in year eight", false, add(V, vault, 10044 * YOLO + 1, rec, height = 1051200 * 7 + 5)._1)
+    var r = add(V, vault, 5022 * YOLO, rec); check("lock 5,022 YOLO (the most allowed: half the cap)", true, r._1); vault = r._2
+    r = add(V, vault, 3000 * YOLO, rec); check("lock 3,000 YOLO", true, r._1); vault = r._2
+    r = add(V, vault, 5022 * YOLO, rec); check("lock 5,022 YOLO", true, r._1); vault = r._2
+    check("lock one nano over half the cap", false, add(V, vault, 5022 * YOLO + 1, rec)._1)
+    check("lock 5,022 in year two (the cap does not fall with the reward)", true, add(V, vault, 5022 * YOLO, rec, height = 1051200)._1)
+    check("lock 5,022 in year eight", true, add(V, vault, 5022 * YOLO, rec, height = 1051200 * 7 + 5)._1)
+    check("lock one nano over half the cap in year eight", false, add(V, vault, 5022 * YOLO + 1, rec, height = 1051200 * 7 + 5)._1)
     check("lock with a stray data input (none is read)", true, add(V, vault, 10 * YOLO, rec, Bend(extraData = true))._1)
     check("lock exactly 1 YOLO (the minimum)", true, add(V, vault, YOLO, rec)._1)
     check("lock below the minimum", false, add(V, vault, YOLO - 1, rec)._1)
@@ -276,11 +276,11 @@ object PegHarness {
     check("claim swaps the Pool's token for another", false, claim(0, b = Bend(swapToken = true))._1)
     check("claim reduces the Pool's ERG", false, claim(0, b = Bend(valueDelta = -1))._1)
     check("claim starts its cap window 21 blocks in the past", false, claim(0, b = Bend(capStart = Some(E0 - 21)))._1)
-    r = claim(0); check("claim lock 0: 10,044 wYOLO", true, r._1); pool = r._2
+    r = claim(0); check("claim lock 0: 5,022 wYOLO", true, r._1); pool = r._2
     check("claim lock 0 a second time", false, claim(0)._1)
-    check("claim lock 1 (6,000) with the relay in YOLO's year two: the cap is still 20,088", true, claim(1, height = E0 + 5, tip = 1051200)._1)
-    r = claim(2, height = E0 + 5); check("claim lock 2 (10,044) in the same window: exactly 20,088", true, r._1); pool = r._2
-    check("claim lock 1 (6,000) in the same window: 26,088 is over the 20,088 cap", false, claim(1, height = E0 + 6)._1)
+    check("claim lock 1 (3,000) with the relay in YOLO's year two: the cap is still 10,044", true, claim(1, height = E0 + 5, tip = 1051200)._1)
+    r = claim(2, height = E0 + 5); check("claim lock 2 (5,022) in the same window: exactly 10,044", true, r._1); pool = r._2
+    check("claim lock 1 (3,000) in the same window: 13,044 is over the 10,044 cap", false, claim(1, height = E0 + 6)._1)
     check("claim lock 1 on the last block of the window", false, claim(1, height = E0 + 719)._1)
     val idle = E0 + 720 * 5   // five windows later, nothing claimed in between
     check("after 5 idle days: window start set in the past, to take a missed day's cap", false,
@@ -288,12 +288,12 @@ object PegHarness {
     r = claim(1, height = E0 + 720); check("claim lock 1 on the first block of the next window", true, r._1); pool = r._2
     check("claim lock 2 again in a fresh window, where the cap would allow it", false, claim(2, height = E0 + 720 * 3)._1)
     check("claim lock 0 again in a fresh window, where the cap would allow it", false, claim(0, height = E0 + 720 * 3)._1)
-    assert(SUPPLY + 1 - pool.held == 26088 * YOLO)
+    assert(SUPPLY + 1 - pool.held == 13044 * YOLO)
 
     println("\n== Pool: return ==")
-    r = add(P, pool, 4000 * YOLO, rec); check("return 4,000 wYOLO", true, r._1); pool = r._2
-    r = add(P, pool, 10044 * YOLO, rec); check("return 10,044 wYOLO (the most allowed), with no data input", true, r._1); pool = r._2
-    check("return one unit over half the cap", false, add(P, pool, 10044 * YOLO + 1, rec)._1)
+    r = add(P, pool, 2000 * YOLO, rec); check("return 2,000 wYOLO", true, r._1); pool = r._2
+    r = add(P, pool, 5022 * YOLO, rec); check("return 5,022 wYOLO (the most allowed), with no data input", true, r._1); pool = r._2
+    check("return one unit over half the cap", false, add(P, pool, 5022 * YOLO + 1, rec)._1)
     check("return with a stray data input (none is read, so a stalled relay cannot block a return)", true, add(P, pool, 10 * YOLO, rec, Bend(extraData = true))._1)
     check("return below the minimum", false, add(P, pool, YOLO - 1, rec)._1)
     check("record more than was returned", false, add(P, pool, 10 * YOLO, rec, Bend(recorded = _ + 1))._1)
@@ -325,9 +325,9 @@ object PegHarness {
     check("release moves the Vault to another script", false, release(0, b = Bend(moveScript = true))._1)
     check("release drops the Vault NFT", false, release(0, b = Bend(dropNft = true))._1)
     check("release starts its cap window 81 blocks in the past", false, release(0, b = Bend(capStart = Some(Y0 - 81)))._1)
-    r = release(0); check("release return 0: 4,000 YOLO", true, r._1); vault = r._2
+    r = release(0); check("release return 0: 2,000 YOLO", true, r._1); vault = r._2
     check("release return 0 a second time", false, release(0)._1)
-    r = pay(V, vault, poolAtProof, key(1), ergoBase, Y0 + 3, 1925000); check("release return 1 (10,044) in the same window: 14,044 used", true, r._1); vault = r._2
+    r = pay(V, vault, poolAtProof, key(1), ergoBase, Y0 + 3, 1925000); check("release return 1 (5,022) in the same window: 7,022 used", true, r._1); vault = r._2
     assert(vault.held - SEED == SUPPLY + 1 - pool.held, "YOLO in the Vault must equal wYOLO outside the Pool")
     println(s"      books after the round trip: Vault holds ${(vault.held - SEED) / YOLO} YOLO; wYOLO outside the Pool ${(SUPPLY + 1 - pool.held) / YOLO}")
 
