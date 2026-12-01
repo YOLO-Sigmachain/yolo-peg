@@ -59,9 +59,15 @@
   // 5 ERG, the least the successor may hold: storage rent on a box of this size is
   // about 2 ERG for each four years it is left unspent.
   val FLOOR        = 5000000000L
-  // Autolykos2's table size N for each step of its schedule: 2^26 while height / 4 is
-  // below 614,400, then 5% more (N / 100 * 105) at 614,400 and at every 51,200 after it,
-  // up to 4,198,400. Entry 0 is 2^26 and entry 71, the last, is 2,143,944,600.
+  // YOLO's proof-of-work height, the height Autolykos2 is given in place of the
+  // header's own: POW_OFFSET + height / POW_DIVISOR, integer division. It picks N from
+  // N_TABLE and goes into the hit as 4 bytes. At height 0 it is 1,527,810, entry 18
+  // (N = 161,503,965); the next entry starts at height 262,080.
+  val POW_OFFSET   = 1527810
+  val POW_DIVISOR  = 32
+  // Autolykos2's table size N for each step of its schedule, by proof-of-work height:
+  // 2^26 below 614,400, then 5% more (N / 100 * 105) at 614,400 and at every 51,200
+  // after it, up to 4,198,400. Entry 0 is 2^26 and entry 71, the last, is 2,143,944,600.
   val N_TABLE = Coll(
     67108864, 70464240, 73987410, 77686770, 81571035, 85649550,
     89931975, 94428495, 99149820, 104107290, 109312560, 114778125,
@@ -85,17 +91,17 @@
   val out        = OUTPUTS(0)
 
   // 1. The header parses, its id is the hash of the bytes given, and its proof of work is
-  //    valid under YOLO's rule: Autolykos2 with height / 4 as the height input. That is
-  //    why the hit is computed here with Global.powHit rather than by Header.checkPow,
-  //    which applies Ergo's own rule.
+  //    valid under YOLO's rule: Autolykos2 with the proof-of-work height ph as the height
+  //    input. That is why the hit is computed here with Global.powHit rather than by
+  //    Header.checkPow, which applies Ergo's own rule.
   val hb       = getVar[Coll[Byte]](1).get
   val hdr      = Global.deserializeTo[Header](hb)
   val id       = blake2b256(hb)
-  val ph       = hdr.height / 4
+  val ph       = POW_OFFSET + hdr.height / POW_DIVISOR
   // The message is the header without its last 41 bytes, the 33-byte key and 8-byte nonce.
   val msg      = blake2b256(hb.slice(0, hb.size - 41))
-  // powHit arguments: k = 32, the message, the nonce (last 8 bytes), height / 4 as 4
-  // bytes, and the table size N, read from N_TABLE at the step height / 4 has reached.
+  // powHit arguments: k = 32, the message, the nonce (last 8 bytes), ph as 4 bytes, and
+  // the table size N, read from N_TABLE at the step ph has reached.
   val nStep    = if (ph < 614400) 0 else ((if (ph < 4198400) ph else 4198400) - 614400) / 51200 + 1
   val hit      = Global.powHit(32, msg, hb.slice(hb.size - 8, hb.size), longToByteArray(ph.toLong).slice(4, 8), N_TABLE(nStep))
   // q is the order of the secp256k1 group; the hit must be below q / difficulty.

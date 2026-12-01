@@ -32,6 +32,28 @@ object RelayHarness {
   val COST_LIMIT = 1000000L   // YOLO's relay limit for one transaction
   val minDiffZero = "bigInt(\"0\")"   // the MIN_DIFF placeholder as it stands in the .es files
 
+  // YOLO's proof-of-work height, as the three Relay E files and the YOLO node compute it:
+  // POW_OFFSET + height / POW_DIVISOR. It is the height Autolykos2 is given (table size N and the 4-byte h).
+  val POW_OFFSET = 1527810; val POW_DIVISOR = 32
+  val powOffsetLine = "val POW_OFFSET   = " + POW_OFFSET     // as it stands in each Relay E file
+  val powDivisorLine = "val POW_DIVISOR  = " + POW_DIVISOR
+  def powHeight(height: Int, offset: Int = POW_OFFSET): Int = offset + height / POW_DIVISOR
+  // Ergo's calcN (AutolykosPowScheme.scala), computed here on its own, not read from the contracts' N_TABLE.
+  def calcN(ph: Int): Int = {
+    val c = math.min(4198400, ph)
+    if (c < 614400) 1 << 26 else (1 to (c - 614400) / 51200 + 1).foldLeft(1 << 26)((n, _) => n / 100 * 105)
+  }
+  def occursOnce(src: String, s: String): Boolean = src.split(java.util.regex.Pattern.quote(s), -1).length == 2
+  // TEST ONLY: a Relay E source with another POW_OFFSET, for headers of a test chain mined with that offset.
+  // The shipped files carry POW_OFFSET (checked by RelayEHarness); a variant made here is never a contract.
+  def withPowOffset(src: String, offset: Int): String = {
+    require(occursOnce(src, powOffsetLine), "POW_OFFSET line not found exactly once"); src.replace(powOffsetLine, "val POW_OFFSET   = " + offset)
+  }
+  // TEST ONLY: a Relay E source that reads N_TABLE one entry off (d = 1 or -1), to show the right entry is needed.
+  def withStepShift(src: String, d: Int): String = {
+    require(occursOnce(src, "N_TABLE(nStep)") && (d == 1 || d == -1)); src.replace("N_TABLE(nStep)", if (d == 1) "N_TABLE(nStep + 1)" else "N_TABLE(nStep - 1)")
+  }
+
   def hex(b: Array[Byte]): String = b.map("%02x".format(_)).mkString
   def unhex(s: String): Array[Byte] = s.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
   def long8(l: Long): Array[Byte] = java.nio.ByteBuffer.allocate(8).putLong(l).array()

@@ -9,8 +9,8 @@
 // Size is the serialized signed transaction: relay input with its context variables, a P2PK input with a
 // 56-byte proof, the relay output, a fee box and a change box.
 //
-// Run: scala-cli ... --main-class BatchHarness RelayHarness.scala PegHarness.scala BatchHarness.scala -- <dir> <ergo fork headers> <ergo boundary headers> <yolo boundary headers> <ergo run> <yolo run>
-//      <ergo fork> <ergo boundary> <yolo boundary> <ergo run of 51+> <yolo run of 51+>
+// Run: scala-cli ... --main-class BatchHarness RelayHarness.scala PegHarness.scala BatchHarness.scala -- <dir> <ergo fork headers> <ergo boundary headers> <yolo boundary headers> <ergo run> <yolo run> <yolo N-step headers>
+//      <ergo fork> <ergo boundary> <yolo boundary> <ergo run of 51+> <yolo run of 51+> <yolo N-step: a second test chain, TEST-ONLY relay>
 
 import org.ergoplatform._
 import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R6, R7, R8}
@@ -105,7 +105,7 @@ object BatchHarness {
 
   def main(args: Array[String]): Unit = VersionContext.withVersions(3, 3) {
     val dir = args(0)
-    val efork = load(args(1)); val ebnd = load(args(2)); val ybnd = load(args(3)); val erun = load(args(4)); val yrun = load(args(5))
+    val efork = load(args(1)); val ebnd = load(args(2)); val ybnd = load(args(3)); val erun = load(args(4)); val yrun = load(args(5)); val ynstep = load(args(6))
     val ry = compile(Source.fromFile(dir + "/relay_y_batch_v0.es").mkString)
     val re = compile(Source.fromFile(dir + "/relay_e_batch_v0.es").mkString)
     println(s"relay_y_batch_v0 tree: ${ry.bytes.length} bytes; relay_e_batch_v0 tree: ${re.bytes.length} bytes")
@@ -198,6 +198,20 @@ object BatchHarness {
     check("Relay E batch: first parent 1,000,000 below the tip", true, submitBatch(re, ydeep(1000000), Seq(y1, y2)).r)
     check("Relay E batch given Ergo headers", false, submitBatch(re, startAt(f(1924816)), Seq(e1, e2)).r)
     check("Relay Y batch given YOLO headers", false, submitBatch(ry, startAt(y.head), Seq(y1, y2)).r)
+
+    // A change of the table size N, on real headers of a second YOLO test chain mined with POW_OFFSET 1,587,197, where
+    // N goes from entry 19 to entry 20 at height 96. Every relay marked "test relay" is a TEST-ONLY variant compiled
+    // with that offset by withPowOffset; the shipped relay_e_batch_v0.es carries POW_OFFSET 1,527,810.
+    val TEST_OFFSET = 1587197
+    def nAt(h: Int): Int = calcN(powHeight(h, TEST_OFFSET))
+    val srcEbT = withPowOffset(srcEb, TEST_OFFSET)
+    val gstep = ynstep.tail.find(h => nAt(h.height) != nAt(h.height - 1)).get.height
+    val gBefore = ynstep.filter(_.height < gstep); val gFrom = ynstep.filter(_.height >= gstep - 1)
+    println(s"\n== Relay E batch across a change of N: test chain mined with POW_OFFSET $TEST_OFFSET, TEST-ONLY relay ==")
+    check(s"test relay: batch of ${ynstep.size - 1} across the change of N at $gstep", true, submitBatch(compile(srcEbT), startAt(ynstep.head), ynstep.tail).r)
+    check(s"test relay reading one entry low: batch from $gstep", false, submitBatch(compile(withStepShift(srcEbT, -1)), startAt(gFrom.head), gFrom.tail).r)
+    check(s"test relay reading one entry high: batch up to ${gstep - 1}", false, submitBatch(compile(withStepShift(srcEbT, 1)), startAt(gBefore.head), gBefore.tail).r)
+    check(s"shipped relay_e_batch_v0 given the batch across $gstep", false, submitBatch(re, startAt(ynstep.head), ynstep.tail).r)
 
     println(s"\nCASES: $pass passed, $fail failed")
 

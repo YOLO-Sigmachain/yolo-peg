@@ -69,9 +69,15 @@
   // placeholder with no effect; the real value must be a fraction of the difficulty at
   // the first header recorded.
   val MIN_DIFF     = bigInt("0")
-  // Autolykos2's table size N for each step of its schedule: 2^26 while height / 4 is
-  // below 614,400, then 5% more (N / 100 * 105) at 614,400 and at every 51,200 after
-  // it, up to 4,198,400. Entry 0 is 2^26 and entry 71, the last, is 2,143,944,600.
+  // YOLO's proof-of-work height, the height Autolykos2 is given in place of the
+  // header's own: POW_OFFSET + height / POW_DIVISOR, integer division. It picks N from
+  // N_TABLE and goes into the hit as 4 bytes. At height 0 it is 1,527,810, entry 18
+  // (N = 161,503,965); the next entry starts at height 262,080.
+  val POW_OFFSET   = 1527810
+  val POW_DIVISOR  = 32
+  // Autolykos2's table size N for each step of its schedule, by proof-of-work height:
+  // 2^26 below 614,400, then 5% more (N / 100 * 105) at 614,400 and at every 51,200
+  // after it, up to 4,198,400. Entry 0 is 2^26 and entry 71, the last, is 2,143,944,600.
   val N_TABLE = Coll(
     67108864, 70464240, 73987410, 77686770, 81571035, 85649550,
     89931975, 94428495, 99149820, 104107290, 109312560, 114778125,
@@ -97,13 +103,13 @@
   // 1. The header parses, its id is blake2b256 of the bytes given, and its proof of
   //    work meets its difficulty. The hit is Autolykos2's, computed here with
   //    Global.powHit rather than Header.checkPow, because the height input used is
-  //    height / 4, not the height itself. N, the Autolykos2 table size, is read from
-  //    N_TABLE at the step that height / 4 has reached. q is the order of the secp256k1
-  //    group; the hit must be below q divided by the difficulty.
+  //    the proof-of-work height ph, not the height itself. N, the Autolykos2 table
+  //    size, is read from N_TABLE at the step that ph has reached. q is the order of
+  //    the secp256k1 group; the hit must be below q divided by the difficulty.
   val hb       = getVar[Coll[Byte]](1).get
   val hdr      = Global.deserializeTo[Header](hb)
   val id       = blake2b256(hb)
-  val ph       = hdr.height / 4
+  val ph       = POW_OFFSET + hdr.height / POW_DIVISOR
   // The message is the header without its last 41 bytes, the 33-byte key and the
   // 8-byte nonce; the nonce is the last 8 bytes.
   val msg      = blake2b256(hb.slice(0, hb.size - 41))

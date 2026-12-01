@@ -1,4 +1,4 @@
-Generated on 28 November 2026 from the contracts as they stand after the audit fixes and the 10,044 YOLO cap.
+Generated on 1 December 2026 from the contracts as they stand after the change of YOLO's proof-of-work height to 1,527,810 + height / 32.
 Sigma 6.0.7 interpreter, no chain. Each harness file's first lines give its run command.
 
 ==============================================================================
@@ -84,13 +84,13 @@ PASS | accept |   30 times MIN_DIFF on top                                      
 PASS | reject |   one unit short of that                                           | cost    209 | script is false 
 
 == Reading side: real header, real boxes and real proofs from a YOLO test node ==
-PASS | accept | box 5eb6b98ca626 (849 bytes) proven at YOLO block 3988, proof 1397 bytes | cost    375 | true 
-PASS | accept | box 207c3d0d0583 (330 bytes) proven at YOLO block 3988, proof 912 bytes | cost    307 | true 
-PASS | accept | box 2ea585d1fa02 (330 bytes) proven at YOLO block 3988, proof 878 bytes | cost    305 | true 
-PASS | accept | box 008c68c06433 (97 bytes) proven at YOLO block 3988, proof 679 bytes | cost    275 | true 
-PASS | reject | one box's bytes with another box's proof                           | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(46,-128,-75,13,-6,83 
-PASS | reject | real proof, box bytes with the amount changed                      | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(46,-128,-75,13,-6,83 
-PASS | reject | real proof against a header with a different state root            | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(47,-128,-75,13,-6,83 
+PASS | accept | box 7327d2e7809d (800 bytes) proven at YOLO block 241, proof 1212 bytes | cost    358 | true 
+PASS | accept | box 482e2e045885 (552 bytes) proven at YOLO block 241, proof 964 bytes | cost    327 | true 
+PASS | accept | box 94012fbaea22 (552 bytes) proven at YOLO block 241, proof 998 bytes | cost    327 | true 
+PASS | accept | box 2bba5c98c758 (97 bytes) proven at YOLO block 241, proof 509 bytes | cost    264 | true 
+PASS | reject | one box's bytes with another box's proof                           | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(127,121,122,-121,-25 
+PASS | reject | real proof, box bytes with the amount changed                      | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(127,121,122,-121,-25 
+PASS | reject | real proof against a header with a different state root            | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(126,121,122,-121,-25 
 
 TOTAL: 64 passed, 0 failed
 
@@ -324,62 +324,91 @@ TOTAL: 198 passed, 0 failed
 Relay E stand-in and its mainnet variant: harness cases
 ==============================================================================
 
-relay_e_v0 tree: 1372 bytes
+relay_e_v0 tree: 1380 bytes
 
 == Relay E: real YOLO headers across a real difficulty change ==
-PASS | accept | extend (4091, nBits 83925028)                                      | cost    519 | true 
-PASS | accept | extend (4092, nBits 83925028)                                      | cost    528 | true 
-PASS | accept | extend (4093, nBits 83925028)                                      | cost    526 | true 
-PASS | accept | extend (4094, nBits 83925028)                                      | cost    531 | true 
-PASS | accept | extend (4095, nBits 83925028)                                      | cost    531 | true 
-PASS | accept | extend (4096, nBits 83925028)                                      | cost    531 | true 
-PASS | accept | extend (4097, nBits 83938342)  <- difficulty changes here for real | cost    557 | true 
-PASS | accept | extend (4098, nBits 83938342)                                      | cost    536 | true 
-PASS | accept | extend (4099, nBits 83938342)                                      | cost    540 | true 
-PASS | accept | extend (4100, nBits 83938342)                                      | cost    536 | true 
-PASS | accept | extend (4101, nBits 83938342)                                      | cost    540 | true 
+PASS | accept | extend (123, nBits 34834432)                                       | cost    530 | true 
+PASS | accept | extend (124, nBits 34834432)                                       | cost    531 | true 
+PASS | accept | extend (125, nBits 34834432)                                       | cost    535 | true 
+PASS | accept | extend (126, nBits 34834432)                                       | cost    540 | true 
+PASS | accept | extend (127, nBits 34834432)                                       | cost    542 | true 
+PASS | accept | extend (128, nBits 34834432)                                       | cost    542 | true 
+PASS | accept | extend (129, nBits 35474432)  <- difficulty changes here for real  | cost    567 | true 
+PASS | accept | extend (130, nBits 35474432)                                       | cost    547 | true 
+PASS | accept | extend (131, nBits 35474432)                                       | cost    551 | true 
+PASS | accept | extend (132, nBits 35474432)                                       | cost    547 | true 
+PASS | accept | extend (133, nBits 35474432)                                       | cost    547 | true 
 
 == Relay E: refusals ==
-PASS | reject | bad work: nonce changed by one bit                                 | cost    327 | script is false 
-PASS | reject | bad work: timestamp changed by one bit                             | cost    327 | script is false 
+PASS | reject | bad work: nonce changed by one bit                                 | cost    337 | script is false 
+PASS | reject | bad work: timestamp changed by one bit                             | cost    337 | script is false 
 PASS | reject | unknown parent                                                     | cost     -1 | error: NoSuchElementException None.get 
-PASS | reject | inside a period, parent recorded with a different difficulty       | cost    335 | script is false 
-PASS | accept | at the boundary, up by 1.498x                                      | cost    545 | true 
-PASS | reject | at the boundary, up by 1.502x                                      | cost    345 | script is false 
-PASS | reject | at the boundary, down to 0.4995x                                   | cost    360 | script is false 
-PASS | reject | output moved to another script                                     | cost    477 | script is false 
-PASS | accept | relayer takes the reward when the tip moves (box holds 6 ERG)      | cost    519 | true 
-PASS | reject | relayer takes twice the reward                                     | cost    510 | script is false 
-PASS | accept | box holds exactly floor + reward: reward allowed                   | cost    519 | true 
-PASS | reject | box holds one nano less than floor + reward: no reward             | cost    510 | script is false 
-PASS | accept |   same box, header accepted without a reward                       | cost    519 | true 
-PASS | reject | box holds 2 ERG (under the old 1 ERG floor this paid): no reward   | cost    510 | script is false 
-PASS | accept | MIN_DIFF equal to the header's difficulty: reward paid             | cost    519 | true 
-PASS | reject | MIN_DIFF one above the header's difficulty: reward refused         | cost    505 | script is false 
-PASS | accept |   same header without the reward: still accepted                   | cost    514 | true 
-PASS | accept | parent 1,000,000 below the tip (no limit)                          | cost    525 | true 
+PASS | reject | inside a period, parent recorded with a different difficulty       | cost    345 | script is false 
+PASS | accept | at the boundary, up by 1.498x                                      | cost    553 | true 
+PASS | reject | at the boundary, up by 1.502x                                      | cost    355 | script is false 
+PASS | reject | at the boundary, down to 0.4995x                                   | cost    370 | script is false 
+PASS | reject | output moved to another script                                     | cost    487 | script is false 
+PASS | accept | relayer takes the reward when the tip moves (box holds 6 ERG)      | cost    530 | true 
+PASS | reject | relayer takes twice the reward                                     | cost    521 | script is false 
+PASS | accept | box holds exactly floor + reward: reward allowed                   | cost    530 | true 
+PASS | reject | box holds one nano less than floor + reward: no reward             | cost    521 | script is false 
+PASS | accept |   same box, header accepted without a reward                       | cost    530 | true 
+PASS | reject | box holds 2 ERG (under the old 1 ERG floor this paid): no reward   | cost    521 | script is false 
+PASS | accept | MIN_DIFF equal to the header's difficulty: reward paid             | cost    530 | true 
+PASS | reject | MIN_DIFF one above the header's difficulty: reward refused         | cost    515 | script is false 
+PASS | accept |   same header without the reward: still accepted                   | cost    524 | true 
+PASS | accept | parent 1,000,000 below the tip (no limit)                          | cost    536 | true 
 
-== Relay E, mainnet variant (tree 1365 bytes) ==
-PASS | accept | extend the tip, value kept                                         | cost    519 | true 
-PASS | reject | extend the tip, taking 0.01 ERG                                    | cost    506 | script is false 
-PASS | reject | extend the tip, taking one nano                                    | cost    506 | script is false 
-PASS | reject | a box made below the floor cannot be advanced                      | cost    509 | script is false 
-PASS | accept |   until it is topped up to the floor in the same transaction       | cost    519 | true 
-PASS | reject | bad work: nonce changed by one bit                                 | cost    327 | script is false 
+== Relay E, mainnet variant (tree 1373 bytes) ==
+PASS | accept | extend the tip, value kept                                         | cost    529 | true 
+PASS | reject | extend the tip, taking 0.01 ERG                                    | cost    516 | script is false 
+PASS | reject | extend the tip, taking one nano                                    | cost    516 | script is false 
+PASS | reject | a box made below the floor cannot be advanced                      | cost    520 | script is false 
+PASS | accept |   until it is topped up to the floor in the same transaction       | cost    529 | true 
+PASS | reject | bad work: nonce changed by one bit                                 | cost    337 | script is false 
 
 == The two relays do not accept each other's chain ==
-PASS | reject | Relay E given a real Ergo header (valid under Ergo's rule only)    | cost    327 | script is false 
+PASS | reject | Relay E given a real Ergo header (valid under Ergo's rule only)    | cost    337 | script is false 
 PASS | accept | Relay Y given the same Ergo header                                 | cost    463 | true 
 PASS | reject | Relay Y given a real YOLO header (valid under YOLO's rule only)    | cost    274 | script is false 
 
-TOTAL: 38 passed, 0 failed
+== Proof-of-work height (1527810 + height / 32) and the table size schedule ==
+PASS | holds  | relay_e_v0.es: POW_OFFSET = 1527810 and POW_DIVISOR = 32           |
+PASS | holds  | relay_e_v0.es: 72 N_TABLE entries, equal to calcN at each step edge |
+PASS | holds  | relay_e_batch_v0.es: POW_OFFSET = 1527810 and POW_DIVISOR = 32     |
+PASS | holds  | relay_e_batch_v0.es: 72 N_TABLE entries, equal to calcN at each step edge |
+PASS | holds  | relay_e_mainnet_v0.es: POW_OFFSET = 1527810 and POW_DIVISOR = 32   |
+PASS | holds  | relay_e_mainnet_v0.es: 72 N_TABLE entries, equal to calcN at each step edge |
+PASS | holds  | pow height 1527810 at heights 0 to 31, N 161503965 (entry 18)      |
+PASS | holds  | N first changes at height 262080 (pow height 1536000, N 169579095) |
+PASS | holds  | largest pow height (height 2^31 - 1) is 68636673, inside an Int    |
+
+== Relay E across a change of N: test chain mined with POW_OFFSET 1587197, TEST-ONLY relay ==
+PASS | accept | test relay: extend (91, pow height 1587199, N 169579095)           | cost    530 | true 
+PASS | accept | test relay: extend (92, pow height 1587199, N 169579095)           | cost    539 | true 
+PASS | accept | test relay: extend (93, pow height 1587199, N 169579095)           | cost    539 | true 
+PASS | accept | test relay: extend (94, pow height 1587199, N 169579095)           | cost    542 | true 
+PASS | accept | test relay: extend (95, pow height 1587199, N 169579095)           | cost    542 | true 
+PASS | accept | test relay: extend (96, pow height 1587200, N 178057950)  <- N changes here | cost    542 | true 
+PASS | accept | test relay: extend (97, pow height 1587200, N 178057950)           | cost    547 | true 
+PASS | accept | test relay: extend (98, pow height 1587200, N 178057950)           | cost    545 | true 
+PASS | accept | test relay: extend (99, pow height 1587200, N 178057950)           | cost    545 | true 
+PASS | accept | test relay: extend (100, pow height 1587200, N 178057950)          | cost    551 | true 
+PASS | accept | test relay: extend (101, pow height 1587200, N 178057950)          | cost    551 | true 
+PASS | reject | test relay reading one entry low: header 96 against N 169579095    | cost    339 | script is false 
+PASS | reject | test relay reading one entry high: header 95 against N 178057950   | cost    339 | script is false 
+PASS | reject | shipped relay_e_v0 (POW_OFFSET 1527810) given header 96            | cost    337 | script is false 
+PASS | accept | test relay, mainnet variant: extend 95 to 96, across the change    | cost    527 | true 
+PASS | reject | shipped relay_e_mainnet_v0 given header 96                         | cost    337 | script is false 
+
+TOTAL: 63 passed, 0 failed
 
 
 ==============================================================================
 Batch relays: harness cases, cost and size from a relay holding one header
 ==============================================================================
 
-relay_y_batch_v0 tree: 856 bytes; relay_e_batch_v0 tree: 1664 bytes
+relay_y_batch_v0 tree: 856 bytes; relay_e_batch_v0 tree: 1672 bytes
 
 == Relay Y batch: the real fork ==
 PASS | accept | batch of 2: extend the tip to the block that later lost            | cost    912 | true 
@@ -422,22 +451,28 @@ PASS | reject | boundary inside a batch, down 0.4995x                           
 PASS | reject | change inside a period, in the middle of a batch                   | cost    540 | script is false 
 
 == Relay E batch: real YOLO headers ==
-PASS | accept | batch of 11 across the real change at 4097                         | cost   4335 | true 
-PASS | reject | bad header in the middle of a batch of 3                           | cost    728 | script is false 
-PASS | reject | bad header last in a batch of 2                                    | cost    690 | script is false 
-PASS | reject | batch that does not link                                           | cost    701 | script is false 
-PASS | reject | YOLO boundary inside a batch, up 1.502x                            | cost    563 | script is false 
-PASS | accept | Relay E batch: reward once, box holds 6 ERG                        | cost   1017 | true 
-PASS | accept | Relay E batch: reward when the box holds floor + reward            | cost   1017 | true 
-PASS | reject | Relay E batch: reward when the box holds one nano less             | cost   1008 | script is false 
-PASS | reject | Relay E batch: reward twice                                        | cost   1008 | script is false 
-PASS | reject | Relay E batch: MIN_DIFF one above the last header's difficulty, reward refused | cost   1003 | script is false 
-PASS | accept | Relay E batch:   same batch without the reward                     | cost   1012 | true 
-PASS | accept | Relay E batch: first parent 1,000,000 below the tip                | cost   1003 | true 
-PASS | reject | Relay E batch given Ergo headers                                   | cost    422 | script is false 
+PASS | accept | batch of 11 across the real change at 129                          | cost   4446 | true 
+PASS | reject | bad header in the middle of a batch of 3                           | cost    749 | script is false 
+PASS | reject | bad header last in a batch of 2                                    | cost    711 | script is false 
+PASS | reject | batch that does not link                                           | cost    721 | script is false 
+PASS | reject | YOLO boundary inside a batch, up 1.502x                            | cost    573 | script is false 
+PASS | accept | Relay E batch: reward once, box holds 6 ERG                        | cost   1036 | true 
+PASS | accept | Relay E batch: reward when the box holds floor + reward            | cost   1036 | true 
+PASS | reject | Relay E batch: reward when the box holds one nano less             | cost   1027 | script is false 
+PASS | reject | Relay E batch: reward twice                                        | cost   1027 | script is false 
+PASS | reject | Relay E batch: MIN_DIFF one above the last header's difficulty, reward refused | cost   1022 | script is false 
+PASS | accept | Relay E batch:   same batch without the reward                     | cost   1031 | true 
+PASS | accept | Relay E batch: first parent 1,000,000 below the tip                | cost   1022 | true 
+PASS | reject | Relay E batch given Ergo headers                                   | cost    432 | script is false 
 PASS | reject | Relay Y batch given YOLO headers                                   | cost    370 | script is false 
 
-CASES: 47 passed, 0 failed
+== Relay E batch across a change of N: test chain mined with POW_OFFSET 1587197, TEST-ONLY relay ==
+PASS | accept | test relay: batch of 11 across the change of N at 96               | cost   4425 | true 
+PASS | reject | test relay reading one entry low: batch from 96                    | cost    588 | script is false 
+PASS | reject | test relay reading one entry high: batch up to 95                  | cost    550 | script is false 
+PASS | reject | shipped relay_e_batch_v0 given the batch across 96                 | cost    781 | script is false 
+
+CASES: 51 passed, 0 failed
 
 == Cost and size ==
 P2PK input verify cost, measured: 403
@@ -468,27 +503,27 @@ Relay Y batch on YOLO, Ergo mainnet headers (limits: transaction cost 1000000, s
 
 Relay E batch on Ergo, YOLO test-chain headers (limits: transaction cost 4900000, size 98,304 bytes)
    N | script cost |   tx cost |  tx bytes | per header | fits
-   1 |         653 |     17164 |      2861 |       2861 | yes
-   5 |        2111 |     18622 |      4498 |        899 | yes
-  10 |        3941 |     20452 |      6719 |        671 | yes
-  20 |        7629 |     24140 |     11625 |        581 | yes
-  30 |       11333 |     27844 |     16751 |        558 | yes
-  50 |       18774 |     35285 |     27481 |        549 | yes
-  60 |       22527 |     39038 |     32915 |        548 | yes
-  70 |       26256 |     42767 |     38485 |        549 | yes
-  80 |       29993 |     46504 |     44055 |        550 | yes
-  90 |       33738 |     50249 |     49795 |        553 | yes
- 100 |       37483 |     53994 |     55604 |        556 | yes
- 110 |       41227 |     57738 |     61344 |        557 | yes
- 120 |       44974 |     61485 |     67187 |        559 | yes
- 130 |       48752 |     65263 |     72928 |        560 | yes
- 140 |       52514 |     69025 |     78917 |        563 | yes
- 150 |       56281 |     72792 |     85010 |        566 | yes
- 160 |       60035 |     76546 |     90863 |        567 | yes
- 170 |       63792 |     80303 |     96681 |        568 | yes
- 180 |       67558 |     84069 |    102739 |        570 | NO (true)
- 190 |       71346 |     87857 |    108764 |        572 | NO (true)
- 200 |       75115 |     91626 |    114822 |        574 | NO (true)
+   1 |         662 |     17173 |      2795 |       2795 | yes
+   5 |        2162 |     18673 |      4467 |        893 | yes
+  10 |        4044 |     20555 |      6666 |        666 | yes
+  20 |        7832 |     24343 |     11421 |        571 | yes
+  30 |       11634 |     28145 |     16449 |        548 | yes
+  50 |       19293 |     35804 |     26916 |        538 | yes
+  60 |       23130 |     39641 |     32456 |        540 | yes
+  70 |       26960 |     43471 |     37927 |        541 | yes
+  80 |       30798 |     47309 |     43433 |        542 | yes
+  90 |       34640 |     51151 |     48999 |        544 | yes
+ 100 |       38512 |     55023 |     54644 |        546 | yes
+ 110 |       42365 |     58876 |     60536 |        550 | yes
+ 120 |       46215 |     62726 |     66393 |        553 | yes
+ 130 |       50070 |     66581 |     72254 |        555 | yes
+ 140 |       53924 |     70435 |     78179 |        558 | yes
+ 150 |       57778 |     74289 |     84070 |        560 | yes
+ 160 |       61638 |     78149 |     89961 |        562 | yes
+ 170 |       65520 |     82031 |     95750 |        563 | yes
+ 180 |       69383 |     85894 |    101675 |        564 | NO (true)
+ 190 |       73251 |     89762 |    107703 |        566 | NO (true)
+ 200 |       77120 |     93631 |    113731 |        568 | NO (true)
 
 
 ==============================================================================
@@ -607,103 +642,43 @@ Relay E batch: cost and size by headers already held
 
 Relay E batch on Ergo (YOLO headers): transaction cost limit 4900000, size limit 98,304 bytes
    K held |    N | script cost |  tx cost | tx bytes | bytes/hdr | fits
-        1 |    1 |         662 |    17173 |     2968 |      2968 | yes
-        1 |    5 |        2125 |    18636 |     4697 |       939 | yes
-        1 |   10 |        3967 |    20478 |     7060 |       706 | yes
-        1 |   20 |        7670 |    24181 |    12010 |       600 | yes
-        1 |   30 |       11384 |    27895 |    17180 |       572 | yes
-        1 |   40 |       15101 |    31612 |    22351 |       558 | yes
-        1 |   50 |       18835 |    35346 |    27760 |       555 | yes
-        1 |   60 |       22596 |    39107 |    33237 |       553 | yes
-        1 |   70 |       26335 |    42846 |    38817 |       554 | yes
-        1 |   80 |       30084 |    46595 |    44465 |       555 | yes
-        1 |   90 |       33839 |    50350 |    50216 |       557 | yes
-        1 |  100 |       37596 |    54107 |    56000 |       560 | yes
-        1 |  110 |       41353 |    57864 |    61887 |       562 | yes
-        1 |  120 |       45116 |    61627 |    67740 |       564 | yes
-        1 |  130 |       48904 |    65415 |    73384 |       564 | yes
-        1 |  140 |       52674 |    69185 |    79340 |       566 | yes
-        1 |  150 |       56445 |    72956 |    85329 |       568 | yes
-        1 |  160 |       60213 |    76724 |    91216 |       570 | yes
-        1 |  170 |       63988 |    80499 |    97207 |       571 | yes
+        1 |    1 |         665 |    17176 |     2832 |      2832 | yes
+        1 |    5 |        2174 |    18685 |     4644 |       928 | yes
+        1 |   10 |        4065 |    20576 |     6933 |       693 | yes
+        1 |   20 |        7866 |    24377 |    11688 |       584 | yes
+        1 |   30 |       11681 |    28192 |    16750 |       558 | yes
+        1 |   40 |       15535 |    32046 |    22018 |       550 | yes
+        1 |   50 |       19371 |    35882 |    27387 |       547 | yes
+        1 |   60 |       23210 |    39721 |    32791 |       546 | yes
+        1 |   70 |       27048 |    43559 |    38262 |       546 | yes
+        1 |   80 |       30899 |    47410 |    43836 |       547 | yes
+        1 |   90 |       34751 |    51262 |    49402 |       548 | yes
+        1 |  100 |       38633 |    55144 |    55047 |       550 | yes
+        1 |  110 |       42496 |    59007 |    60904 |       553 | yes
+        1 |  120 |       46354 |    62865 |    66761 |       556 | yes
+        1 |  130 |       50215 |    66726 |    72554 |       558 | yes
+        1 |  140 |       54079 |    70590 |    78479 |       560 | yes
+        1 |  150 |       57951 |    74462 |    84473 |       563 | yes
+        1 |  160 |       61827 |    78338 |    90466 |       565 | yes
+        1 |  170 |       65727 |    82238 |    96392 |       567 | yes
         1 | largest N that fits: 170
-     1000 |    1 |         718 |    17229 |     3850 |      3850 | yes
-     1000 |    5 |        2326 |    18837 |     7665 |      1533 | yes
-     1000 |   10 |        4317 |    20828 |    11911 |      1191 | yes
-     1000 |   20 |        8354 |    24865 |    22004 |      1100 | yes
-     1000 |   30 |       12362 |    28873 |    31213 |      1040 | yes
-     1000 |   40 |       16371 |    32882 |    40421 |      1010 | yes
-     1000 |   50 |       20368 |    36879 |    49156 |       983 | yes
-     1000 |   60 |       24371 |    40882 |    57430 |       957 | yes
-     1000 |   70 |       28362 |    44873 |    66113 |       944 | yes
-     1000 |   80 |       32346 |    48857 |    74441 |       930 | yes
-     1000 |   90 |       36329 |    52840 |    82756 |       919 | yes
-     1000 |  100 |       40324 |    56835 |    91541 |       915 | yes
-     1000 |  110 |       44304 |    60815 |    99868 |       907 | no: over 98,304 bytes
-     1000 |  120 |       48309 |    64820 |   108841 |       907 | no: over 98,304 bytes
-     1000 |  130 |       52307 |    68818 |   116963 |       899 | no: over 98,304 bytes
-     1000 |  140 |       56281 |    72792 |   125087 |       893 | no: over 98,304 bytes
-     1000 |  150 |       60240 |    76751 |   132746 |       884 | no: over 98,304 bytes
-     1000 |  160 |       64216 |    80727 |   140903 |       880 | no: over 98,304 bytes
-     1000 |  170 |       68195 |    84706 |   149234 |       877 | no: over 98,304 bytes
-     1000 | largest N that fits: 100
-   100000 |    1 |         762 |    17273 |     4533 |      4533 | yes
-   100000 |    5 |        2490 |    19001 |    10140 |      2028 | yes
-   100000 |   10 |        4639 |    21150 |    16892 |      1689 | yes
-   100000 |   20 |        8966 |    25477 |    31318 |      1565 | yes
-   100000 |   30 |       13270 |    29781 |    45061 |      1502 | yes
-   100000 |   40 |       17585 |    34096 |    59015 |      1475 | yes
-   100000 |   50 |       21878 |    38389 |    72318 |      1446 | yes
-   100000 |   60 |       26203 |    42714 |    85898 |      1431 | yes
-   100000 |   70 |       30498 |    47009 |    99203 |      1417 | no: over 98,304 bytes
-   100000 |   80 |       34778 |    51289 |   112165 |      1402 | no: over 98,304 bytes
-   100000 |   90 |       39065 |    55576 |   125264 |      1391 | no: over 98,304 bytes
-   100000 |  100 |       43358 |    59869 |   138533 |      1385 | no: over 98,304 bytes
-   100000 |  110 |       47636 |    64147 |   151426 |      1376 | no: over 98,304 bytes
-   100000 |  120 |       51927 |    68438 |   164728 |      1372 | no: over 98,304 bytes
-   100000 |  130 |       56249 |    72760 |   178241 |      1371 | no: over 98,304 bytes
-   100000 |  140 |       60523 |    77034 |   191002 |      1364 | no: over 98,304 bytes
-   100000 |  150 |       64800 |    81311 |   203761 |      1358 | no: over 98,304 bytes
-   100000 |  160 |           - |        - |        - |         - | no: the all-headers proof is 66529 bytes, over the 65,535 a byte collection may hold
-   100000 |  170 |           - |        - |        - |         - | no: the all-headers proof is 70164 bytes, over the 65,535 a byte collection may hold
-   100000 | largest N that fits: 60
-   262800 |    1 |         770 |    17281 |     4601 |      4601 | yes
-   262800 |    5 |        2528 |    19039 |    10686 |      2137 | yes
-   262800 |   10 |        4709 |    21220 |    17850 |      1785 | yes
-   262800 |   20 |        9110 |    25621 |    33335 |      1666 | yes
-   262800 |   30 |       13500 |    30011 |    48447 |      1614 | yes
-   262800 |   40 |       17877 |    34388 |    63149 |      1578 | yes
-   262800 |   50 |       22238 |    38749 |    77340 |      1546 | yes
-   262800 |   60 |       26621 |    43132 |    91431 |      1523 | yes
-   262800 |   70 |       30982 |    47493 |   105624 |      1508 | no: over 98,304 bytes
-   262800 |   80 |       35340 |    51851 |   119817 |      1497 | no: over 98,304 bytes
-   262800 |   90 |       39697 |    56208 |   133840 |      1487 | no: over 98,304 bytes
-   262800 |  100 |       44064 |    60575 |   148238 |      1482 | no: over 98,304 bytes
-   262800 |  110 |       48428 |    64939 |   162601 |      1478 | no: over 98,304 bytes
-   262800 |  120 |       52785 |    69296 |   176624 |      1471 | no: over 98,304 bytes
-   262800 |  130 |       57177 |    73688 |   191025 |      1469 | no: over 98,304 bytes
-   262800 |  140 |           - |        - |        - |         - | no: the all-headers proof is 65981 bytes, over the 65,535 a byte collection may hold
-   262800 |  150 |           - |        - |        - |         - | no: the all-headers proof is 70026 bytes, over the 65,535 a byte collection may hold
-   262800 |  160 |           - |        - |        - |         - | no: the all-headers proof is 73969 bytes, over the 65,535 a byte collection may hold
-   262800 |  170 |           - |        - |        - |         - | no: the all-headers proof is 77979 bytes, over the 65,535 a byte collection may hold
-   262800 | largest N that fits: 60
-  1051200 |    1 |         784 |    17295 |     4805 |      4805 | yes
-  1051200 |    5 |        2570 |    19081 |    11333 |      2266 | yes
-  1051200 |   10 |        4797 |    21308 |    19349 |      1934 | yes
-  1051200 |   20 |        9288 |    25799 |    36435 |      1821 | yes
-  1051200 |   30 |       13760 |    30271 |    53012 |      1767 | yes
-  1051200 |   40 |       18221 |    34732 |    69213 |      1730 | yes
-  1051200 |   50 |       22676 |    39187 |    85245 |      1704 | yes
-  1051200 |   60 |       27157 |    43668 |   101243 |      1687 | no: over 98,304 bytes
-  1051200 |   70 |       31602 |    48113 |   116900 |      1670 | no: over 98,304 bytes
-  1051200 |   80 |       36044 |    52555 |   132422 |      1655 | no: over 98,304 bytes
-  1051200 |   90 |       40487 |    56998 |   148079 |      1645 | no: over 98,304 bytes
-  1051200 |  100 |       44936 |    61447 |   163907 |      1639 | no: over 98,304 bytes
-  1051200 |  110 |       49380 |    65891 |   179463 |      1631 | no: over 98,304 bytes
-  1051200 |  120 |           - |        - |        - |         - | no: the all-headers proof is 67273 bytes, over the 65,535 a byte collection may hold
-  1051200 |  130 |           - |        - |        - |         - | no: the all-headers proof is 72442 bytes, over the 65,535 a byte collection may hold
-  1051200 |  140 |           - |        - |        - |         - | no: the all-headers proof is 77239 bytes, over the 65,535 a byte collection may hold
-  1051200 |  150 |           - |        - |        - |         - | no: the all-headers proof is 82102 bytes, over the 65,535 a byte collection may hold
-  1051200 |  160 |           - |        - |        - |         - | no: the all-headers proof is 86660 bytes, over the 65,535 a byte collection may hold
-  1051200 |  170 |           - |        - |        - |         - | no: the all-headers proof is 91455 bytes, over the 65,535 a byte collection may hold
+  1051200 |    1 |         791 |    17302 |     4734 |      4734 | yes
+  1051200 |    5 |        2643 |    19154 |    12028 |      2405 | yes
+  1051200 |   10 |        4936 |    21447 |    20466 |      2046 | yes
+  1051200 |   20 |        9496 |    26007 |    36424 |      1821 | yes
+  1051200 |   30 |       14061 |    30572 |    52586 |      1752 | yes
+  1051200 |   40 |       18637 |    35148 |    68239 |      1705 | yes
+  1051200 |   50 |       23211 |    39722 |    84707 |      1694 | yes
+  1051200 |   60 |       27768 |    44279 |   100665 |      1677 | no: over 98,304 bytes
+  1051200 |   70 |       32310 |    48821 |   116045 |      1657 | no: over 98,304 bytes
+  1051200 |   80 |       36865 |    53376 |   131832 |      1647 | no: over 98,304 bytes
+  1051200 |   90 |       41409 |    57920 |   147484 |      1638 | no: over 98,304 bytes
+  1051200 |  100 |       45983 |    62494 |   163037 |      1630 | no: over 98,304 bytes
+  1051200 |  110 |       50538 |    67049 |   178937 |      1626 | no: over 98,304 bytes
+  1051200 |  120 |           - |        - |        - |         - | no: the all-headers proof is 66662 bytes, over the 65,535 a byte collection may hold
+  1051200 |  130 |           - |        - |        - |         - | no: the all-headers proof is 71730 bytes, over the 65,535 a byte collection may hold
+  1051200 |  140 |           - |        - |        - |         - | no: the all-headers proof is 76798 bytes, over the 65,535 a byte collection may hold
+  1051200 |  150 |           - |        - |        - |         - | no: the all-headers proof is 81559 bytes, over the 65,535 a byte collection may hold
+  1051200 |  160 |           - |        - |        - |         - | no: the all-headers proof is 86729 bytes, over the 65,535 a byte collection may hold
+  1051200 |  170 |           - |        - |        - |         - | no: the all-headers proof is 91320 bytes, over the 65,535 a byte collection may hold
   1051200 | largest N that fits: 50
