@@ -76,7 +76,9 @@ object RelayEHarness {
     val edges = Seq(0, 614399, Int.MaxValue) ++ (0 until 75).flatMap(k => Seq(-1, 0, 1).map(_ + 614400 + k * 51200))
     for (file <- Seq("relay_e_v0.es", "relay_e_batch_v0.es", "relay_e_mainnet_v0.es")) {
       val s = Source.fromFile(dir + "/" + file).mkString
-      fact(s"$file: POW_OFFSET = $POW_OFFSET and POW_DIVISOR = $POW_DIVISOR", occursOnce(s, powOffsetLine) && occursOnce(s, powDivisorLine))
+      val phLine = "val ph       = POW_OFFSET + " + (if (file == "relay_e_batch_v0.es") "h" else "hdr") + ".height / POW_DIVISOR"
+      val nStepLine = "val nStep    = if (ph < 614400) 0 else ((if (ph < 4198400) ph else 4198400) - 614400) / 51200 + 1"
+      fact(s"$file: POW_OFFSET = $POW_OFFSET and POW_DIVISOR = $POW_DIVISOR", Seq(powOffsetLine, powDivisorLine, phLine, nStepLine).forall(occursOnce(s, _)))
       val tab = """N_TABLE = Coll\(([^)]*)\)""".r.findFirstMatchIn(s).get.group(1).split(",").map(_.trim.toInt).toVector
       fact(s"$file: 72 N_TABLE entries, equal to calcN at each step edge", tab.size == 72 && edges.forall(ph => tab(stepOf(ph)) == calcN(ph)))
     }
@@ -86,7 +88,7 @@ object RelayEHarness {
     fact("largest pow height (height 2^31 - 1) is 68636673, inside an Int", powHeight(Int.MaxValue) == 68636673)
 
     // ---------- a change of N, on real headers, through TEST-ONLY relays ----------
-    // The decided chain does not change N until height 262,080, so these headers come from a second YOLO test chain,
+    // A chain at the shipped settings does not change N until height 262,080, so these headers come from a second YOLO test chain,
     // mined with POW_OFFSET 1,587,197 (POW_DIVISOR 32), where N goes from 169,579,095 (entry 19) to 178,057,950
     // (entry 20) at height 96. They are valid only for a relay compiled with that offset. Every relay below marked
     // "test relay" is such a TEST-ONLY variant made by withPowOffset; the shipped files carry POW_OFFSET 1,527,810,

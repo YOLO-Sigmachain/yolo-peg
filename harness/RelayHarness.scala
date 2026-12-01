@@ -35,8 +35,8 @@ object RelayHarness {
   // YOLO's proof-of-work height, as the three Relay E files and the YOLO node compute it:
   // POW_OFFSET + height / POW_DIVISOR. It is the height Autolykos2 is given (table size N and the 4-byte h).
   val POW_OFFSET = 1527810; val POW_DIVISOR = 32
-  val powOffsetLine = "val POW_OFFSET   = " + POW_OFFSET     // as it stands in each Relay E file
-  val powDivisorLine = "val POW_DIVISOR  = " + POW_DIVISOR
+  val powOffsetLine = "val POW_OFFSET   = " + POW_OFFSET + "\n"     // as it stands in each Relay E file, through the end of the line
+  val powDivisorLine = "val POW_DIVISOR  = " + POW_DIVISOR + "\n"
   def powHeight(height: Int, offset: Int = POW_OFFSET): Int = offset + height / POW_DIVISOR
   // Ergo's calcN (AutolykosPowScheme.scala), computed here on its own, not read from the contracts' N_TABLE.
   def calcN(ph: Int): Int = {
@@ -47,7 +47,7 @@ object RelayHarness {
   // TEST ONLY: a Relay E source with another POW_OFFSET, for headers of a test chain mined with that offset.
   // The shipped files carry POW_OFFSET (checked by RelayEHarness); a variant made here is never a contract.
   def withPowOffset(src: String, offset: Int): String = {
-    require(occursOnce(src, powOffsetLine), "POW_OFFSET line not found exactly once"); src.replace(powOffsetLine, "val POW_OFFSET   = " + offset)
+    require(occursOnce(src, powOffsetLine), "POW_OFFSET line not found exactly once"); src.replace(powOffsetLine, "val POW_OFFSET   = " + offset + "\n")
   }
   // TEST ONLY: a Relay E source that reads N_TABLE one entry off (d = 1 or -1), to show the right entry is needed.
   def withStepShift(src: String, d: Int): String = {
