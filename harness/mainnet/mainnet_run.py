@@ -1,4 +1,4 @@
-# Ergo mainnet peg test run, as approved in 10-peg/MAINNET-RUN-PLAN.md on 26 Nov 2026.
+# Ergo mainnet peg test run of 26 Nov 2026. Kept as the record of that run; results are in results/mainnet.txt.
 # Ergo side: LENDER wallet, local mainnet node (127.0.0.1:9053). YOLO side: the private test chain (9062).
 #
 # Safety rules built in:
