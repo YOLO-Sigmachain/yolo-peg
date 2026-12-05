@@ -182,6 +182,7 @@ OFF_BEST = "the header is not on the relay's best chain"
 REFUSABLE = ["lock", "return", "claim", "release", "pause-set", "pause-refresh"]
 IN_FLIGHT = ("SENDING", "SENT")
 FATES = ("SETTLED", "SUPERSEDED", "EXPIRED")
+LEFT_TO_REORG = "LEFT-TO-REORG"     # a dead step put back for a rebuild whose held lock landed: its reorg-settle decides it
 WITNESS_ROUTES = ["GET /blockchain/box/byId/{id}", "GET /blockchain/transaction/byId/{id}", "GET /info",
                   "GET /transactions/unconfirmed/byTransactionId/{id}", "GET /utxo/byId/{id}", "POST /transactions"]
 LEDGER = "ledger-ergo.log"
@@ -612,6 +613,9 @@ class Run:
                     ok = bool(e) and e["chain"] == "yolo" and e["action"] in TX_ACTIONS and e["expect"] == "mined" and e.get("params", {}).get("hold") is not True
                 if not ok:
                     bad("again %r is not an earlier yolo transaction step that expects mined (a held lock is not one) or an update <relay-feed>.<n> of one" % x)
+                if not dot and p.get("live") and e["action"] in ("lock", "release"):
+                    bad("again %r is a lock or release, and live is not empty: the Vault side is then put right from the live lock's "
+                        "snapshot and the dead step only, so a lock or release since the hold goes in dead, not again" % x)
 
     def step(self, sid):
         for s in self.runbook:
@@ -1084,6 +1088,9 @@ class Run:
         cands = int(self.conf("maxCandidates", 6))
         a, ch, p = s["action"], s["chain"], s.get("params", {})
         out = {}
+        # a step a reorg-settle may put back for a rebuild (named again or dead, or an update of the feed)
+        rebuilt = any(s["id"] in [x.partition(".")[0] for x in r.get("params", {}).get("again", []) + r.get("params", {}).get("dead", [])]
+                      for r in self.runbook if r["action"] == "reorg-settle")
 
         def add(c, k, n=1):
             out.setdefault(c, {})
@@ -1103,6 +1110,12 @@ class Run:
                 for k in WITNESS_ROUTES:
                     add(c, k, rounds)
                 add(c, "GET /utxo/byIdBinary/{id}", 1)   # the settled output, for the books
+                if rebuilt:
+                    # an earlier attempt looked for first (its spender, its block, the tip), and the spender's block on
+                    # the node's best chain in every poll of the witness
+                    for k, m in (("GET /blockchain/box/byId/{id}", 1), ("GET /blockchain/transaction/byId/{id}", 1), ("GET /info", 1),
+                                 ("GET /blocks/at/{height}", 1 + rounds)):
+                        add(c, k, m)
         refused = s["expect"] == "refused"
         ident(ch)
         if a in ("split", "mint-token"):
@@ -1143,7 +1156,7 @@ class Run:
                 add("alt", pre + k, rounds)
         elif a == "reorg-settle":
             n = sum(len(p.get(k, [])) for k in ("live", "dead", "again"))
-            add(ch, "GET /info", 1 + n)
+            add(ch, "GET /info", 1 + 2 * n)                           # the tip; up to two per named step
             add(ch, "GET /blockchain/box/byId/{id}", n)
             add(ch, "GET /blockchain/transaction/byId/{id}", n)
             add(ch, "GET /blocks/at/{height}", n)                     # the spender's block, on the node's best chain
@@ -1555,6 +1568,10 @@ class Run:
                     return "SETTLED"
                 self.log("witness %s%s: first input spent by its earlier attempt %s, %d of %d confirmations; watching" % (sub, where, spent, conf, need))
             elif spent:
+                ho = self.held_over(sub) if node is None else None
+                if ho and spent == ho[1]:
+                    self.log("witness %s: first input %s spent by the held lock %s, not by %s: %s decides it" % (sub, first, spent, txid, ho[0]))
+                    return LEFT_TO_REORG
                 sst, sj = self.request(chain, "GET", "/blockchain/transaction/byId/" + spent, sid=sid, allow=(200, 404), node=node)
                 if sst == 200 and type(sj.get("inclusionHeight")) is int:
                     if not on_best(spent, sj):
@@ -1606,8 +1623,22 @@ class Run:
             raise Stop("internal: %s: a step is settled by an earlier attempt only on yolo" % sub)
         t = self.st(sub)
         others = [x["txId"] for x in t.get("attempts", []) if x["txId"] != att["txId"]]
-        if t.get("txId") and t["txId"] != att["txId"] and t.get("status") in IN_FLIGHT:
-            others.append(t["txId"])
+        newer = t.get("txId") if t.get("txId") and t["txId"] != att["txId"] and t.get("status") in IN_FLIGHT + ("EXPIRED",) else None
+        if newer and newer not in others:
+            others.append(newer)
+            # The attempt sent since is kept as an earlier attempt too (its bytes under its own name, its payer boxes
+            # reserved), as put_back keeps one: after another rollback it may still land and settle the step.
+            nat = {k: t[k] for k in self.ATTEMPT_KEYS if k in t}
+            with open(t["txFile"]) as fh:
+                nsigned = json.load(fh)
+            keep = os.path.join(self.dir, "tx", "%s.%s.json" % (sub, newer))
+            write_atomic(keep, json.dumps(nsigned))
+            nat["txFile"] = keep
+            nat["reservedByAttempt"] = [i["boxId"] for i in nsigned["tx"]["inputs"][1:]]
+            for b in nat["reservedByAttempt"]:
+                if b not in self.state["reserved"]:
+                    self.state["reserved"].append(b)
+            t["attempts"] = t.get("attempts", []) + [nat]
         out = int(att.get("outflow", 0))
         delta = out - counted
         if delta and chain == "ergo":
@@ -1632,6 +1663,10 @@ class Run:
         st, b = self.request(chain, "GET", "/blockchain/box/byId/" + first, sid=sid, allow=(200, 404))
         spent = b.get("spentTransactionId") if st == 200 else None
         if spent not in earlier:
+            ho = self.held_over(sub)
+            if ho and spent == ho[1]:
+                self.log("%s: its first input %s is spent by the held lock %s: not built afresh; %s decides it" % (sub, first, spent, ho[0]))
+                return LEFT_TO_REORG
             return None
         _, tj = self.request(chain, "GET", "/blockchain/transaction/byId/" + spent, sid=sid)
         if type(tj.get("inclusionHeight")) is not int:
@@ -1677,11 +1712,15 @@ class Run:
             if dry:
                 raise Usage("dry: step %s is in flight; use witness" % sid)
             fate = self.witness(ch, sid, sid)
+            if fate == LEFT_TO_REORG:
+                return fate
             return self.after(s, fate)
         if t["status"] == "SETTLED":
             return self.after(s, "SETTLED")
         if t.get("attempts") and not dry:
             landed = self.attempt_landed(ch, sid, sid)
+            if landed == LEFT_TO_REORG:
+                return landed
             if landed:
                 return self.after(s, landed)
         if p.get("offChain"):
@@ -2586,6 +2625,21 @@ class Run:
             return {"spent": sp, "incl": None}
         return {"spent": sp, "incl": incl, "blockId": bid, "conf": r3[1]["fullHeight"] - incl + 1}
 
+    def held_over(self, x):
+        """(the reorg-settle id, the held lock's txid) when step x was put back for a rebuild by a reorg-settle that
+        names it dead with ifHeld "again" and is not DONE: if that held lock spent its first input after all, the
+        reorg-settle decides the step (ROLLED-BACK), and it is neither built afresh nor SUPERSEDED. Else None."""
+        t = self.state["steps"].get(x, {})
+        r = t.get("putBackIn")
+        if not t.get("attempts") or not r or self.state["steps"].get(r, {}).get("status") == "DONE":
+            return None
+        rs = next((s for s in self.runbook if s["id"] == r), None)
+        p = (rs or {}).get("params", {})
+        if not rs or rs["action"] != "reorg-settle" or p.get("ifHeld") != "again" or x not in p.get("dead", []) or not p.get("live"):
+            return None
+        own = self.state["steps"].get(p["live"][0], {}).get("txId")
+        return (r, own) if is_hex64(own) else None
+
     def unbook(self, x):
         """Undo the books of a settled step (or relay update) that is to be built afresh; only where the undo is exact:
         a lock, a release, a pause set or refresh, the last update of a relay feed. Stops otherwise, or when a later
@@ -2649,7 +2703,22 @@ class Run:
         counted = max(int(t.get("outflow", 0)), 0) + int(t.get("credited") or 0)
         self.state["outflow"]["yolo"] -= counted
         fee = int(t.get("fee") or self.cfg["chains"]["yolo"]["fee"]) * int(factor)
-        self.state["steps"][x] = {"status": "NEW", "attempts": t.get("attempts", []) + [att], "rebuildFee": fee, "putBackIn": rsid}
+        # An attempt is listed once: one that landed and is put back again takes its old place, refreshed. Earlier
+        # attempts freed when the step settled are reserved again: after this rollback they may land once more.
+        attempts = list(t.get("attempts", []))
+        ids = [a.get("txId") for a in attempts]
+        if att["txId"] in ids:
+            attempts[ids.index(att["txId"])] = att
+        else:
+            attempts.append(att)
+        for a in attempts:
+            if a is not att and a.get("reservedByAttempt") and "released" in a:
+                del a["released"]
+                for b in a["reservedByAttempt"]:
+                    if b not in self.state["reserved"]:
+                        self.state["reserved"].append(b)
+        self.st(rsid).setdefault("blocksBefore", {}).setdefault(x, att.get("blockId"))
+        self.state["steps"][x] = {"status": "NEW", "attempts": attempts, "rebuildFee": fee, "putBackIn": rsid}
         self.save()
         if os.path.abspath(t["txFile"]) != os.path.abspath(keep) and os.path.exists(t["txFile"]):
             os.remove(t["txFile"])
@@ -2657,11 +2726,43 @@ class Run:
                  "built afresh with fee %d; the old one is kept as an earlier attempt and settles the step if it lands" %
                  (rsid, x, att["txId"], att.get("block"), att.get("acceptedThroughHeight", att.get("freshnessBound")), fee))
 
-    def reorg_fate(self, rsid, ch, kind, x, need, margin, factor, dry):
+    def block_before(self, rsid, x):
+        """The block id step x had settled in before the reorganisation: its own, or, for a step this reorg-settle put
+        back, that of the attempt it put back (the last one listed)."""
+        t = self.state["steps"].get(x, {})
+        src = t["attempts"][-1] if t.get("attempts") and t.get("putBackIn") == rsid else t
+        return src.get("blockId")
+
+    def still_before(self, rsid, x, f, ctx):
+        """ctx: (the fork point, blocksBefore). True when the spend f by step x's own transaction is in the very block x
+        had settled in before the reorganisation, above the fork point: the main node's chain is still the one from
+        before, so it decides nothing. A step that settled at or below the fork point is not looked at."""
+        if ctx is None:
+            return False
+        since, before = ctx
+        bid = before.get(x)
+        t = self.state["steps"].get(x, {})
+        h = next((u["block"] for u in [t] + list(t.get("attempts", [])) if bid is not None and u.get("blockId") == bid and type(u.get("block")) is int), None)
+        if since is not None and h is not None and h <= since:
+            return False
+        if f.get("blockId") != bid:
+            return False
+        self.log("%s: %s: still in its block from before the reorganisation: the main node has not reorganised past it" % (rsid, x))
+        return True
+
+    def reorg_fate(self, rsid, ch, kind, x, need, margin, factor, dry, ctx=None, hold_until=None):
         """One step's fate on the main node after the rejoin: a decision (a dict) or None (unknown or not yet; nothing
-        is decided). Stops on a fate that cannot be."""
+        is decided). Stops on a fate that cannot be. ctx: see still_before. hold_until: the dead step of an ifHeld
+        reorg-settle taken by the again rules while the held lock is unspent: not built afresh while the tip is at or
+        below this height (the held lock can still be accepted); only its same bytes are posted again."""
         t = self.state["steps"][x]
         first, txid = t.get("firstInput"), t.get("txId")
+        own = {txid}
+        if kind == "dead" and t.get("attempts") and t.get("status") != "SETTLED":
+            # put back for a rebuild (and perhaps rebuilt): every attempt is its own; the newest is looked up in the pool
+            first = t["attempts"][-1]["firstInput"]
+            own = ({txid} | {a.get("txId") for a in t["attempts"]}) - {None}
+            txid = txid or t["attempts"][-1]["txId"]
         if kind == "again" and t.get("attempts") and t.get("status") == "SETTLED" and not t.get("booked"):
             self.log("%s: again step %s settled, not yet booked; waiting for the normal loop to book it" % (rsid, x))
             return None
@@ -2676,7 +2777,7 @@ class Run:
             return None
         sp = f["spent"]
         if kind == "dead":
-            if sp == txid:
+            if sp in own:
                 if f["incl"] is None:
                     self.log("%s: dead step %s: first input %s spent by its own %s, not yet seen in a block; no decision" % (rsid, x, first, txid))
                     return None
@@ -2691,6 +2792,8 @@ class Run:
                 return None
             return {"by": sp, "byBlock": f["incl"], "conf": f["conf"]}
         if sp == txid:
+            if kind == "again" and f["incl"] is not None and self.still_before(rsid, x, f, ctx):
+                return None
             if f["incl"] is None or f["conf"] < need:
                 self.log("%s: %s step %s: in the main node's chain, %s; no decision" % (rsid, kind, x, "block not yet seen" if f["incl"] is None else "%d of %d confirmations" % (f["conf"], need)))
                 return None
@@ -2710,7 +2813,10 @@ class Run:
         if r is None:
             return None
         h = r[1]["fullHeight"]
-        if bound is not None and h >= int(bound) - margin:
+        if bound is not None and h >= int(bound) - margin and hold_until is not None and h <= hold_until:
+            self.log("%s: again step %s: the tip %d is within %d of %s, but the held lock can still be accepted through %s: "
+                     "not built afresh; its same bytes only" % (rsid, x, h, margin, bound, hold_until))
+        elif bound is not None and h >= int(bound) - margin:
             # Built afresh only while its first input is unspent on the main node (its old transaction may still be in
             # the pool: the new attempt at the higher fee is meant to replace it).
             r = self.peek(ch, "GET", "/utxo/byId/" + first, rsid)
@@ -2746,12 +2852,13 @@ class Run:
             self.log("%s: again step %s: posting %s again was refused or not answered (%s); the chain decides" % (rsid, x, txid, self.scrub(str(r and r[1]))[:200]))
         return None
 
-    def held_fate(self, rsid, ch, live, dead, need, margin, factor, tip, dry):
+    def held_fate(self, rsid, ch, live, dead, need, margin, factor, tip, dry, ctx=None):
         """ifHeld "again", the live locks posted through send-held: who spent the held lock's first input on the main
         node decides. "normal": the held lock, with its confirmations (the fates are read as without ifHeld). "lost":
-        the dead step or one of its attempts, with its confirmations: the live locks are DROPPED (lost to it), their
-        payer boxes freed, and the dead step is taken as an again step. "wait": nothing yet, or no usable answer (an
-        unspent input: the dead step is taken by the again rules meanwhile)."""
+        the dead step or one of its attempts, with its confirmations, in another block than the dead step's from before
+        the reorganisation: the live locks are DROPPED (lost to it), their payer boxes freed, and the dead step is taken
+        as an again step. "wait": nothing yet, or no usable answer (an unspent input: the dead step is taken by the again
+        rules meanwhile, but not built afresh while the held lock can still be accepted)."""
         steps = self.state["steps"]
         lt = steps[live[0]]
         first, own = lt["firstInput"], lt["txId"]
@@ -2765,8 +2872,12 @@ class Run:
         if sp is None:
             self.log("%s: held lock %s: its first input %s is unspent on the main node; no decision; %s" % (
                 rsid, live[0], first, "the dead step %s is taken by the again rules meanwhile" % dead[0] if dead else "no dead step"))
+            hb = lt.get("acceptedThroughHeight")
+            if hb is None:
+                hb = lt.get("freshnessBound")
+            hold_until = int(hb) if hb is not None else math.inf
             for x in dead:
-                self.reorg_fate(rsid, ch, "again", x, need, margin, factor, dry)
+                self.reorg_fate(rsid, ch, "again", x, need, margin, factor, dry, ctx, hold_until)
             return "wait"
         if f["incl"] is None or f["conf"] < need:
             self.log("%s: held lock %s: its first input %s is spent by %s, %s; no decision" % (
@@ -2777,14 +2888,20 @@ class Run:
         if sp not in dead_ids:
             raise Stop("%s: held lock %s: its first input %s was spent by another transaction %s, neither its own %s nor the dead step's"
                        % (rsid, live[0], first, sp, own))
-        for x in live:
-            if dry:
+        if self.still_before(rsid, dead[0], f, ctx):
+            return "wait"
+        if dry:
+            for x in live:
                 self.log("dry %s: %s would be DROPPED: lost to %s (its first input %s spent by %s)" % (rsid, x, dead[0], first, sp))
-                continue
+            return "lost"
+        # every live lock DROPPED and its boxes freed in one save, then the records
+        for x in live:
             t = steps[x]
             t.update({"status": "DROPPED", "droppedIn": rsid, "lostTo": dead[0], "lostToTx": sp, "released": tip})
             self.state["reserved"] = [b for b in self.state["reserved"] if b not in t.get("reservedByHold", [])]
-            self.save()
+        self.save()
+        for x in live:
+            t = steps[x]
             self.log("%s: %s lost to %s: its first input %s was spent by %s in block %d (%d confirmations): DROPPED; its payer box(es) %s are no longer reserved"
                      % (rsid, x, dead[0], first, sp, f["incl"], f["conf"], ", ".join(t.get("reservedByHold", [])) or "none"))
             self.record(x, "lock DROPPED: lost to %s (its first input spent by %s in block %d)" % (dead[0], sp, f["incl"]))
@@ -2820,7 +2937,9 @@ class Run:
             if lt.get("status") != "HELD" or not isinstance(lt.get("snapshot"), dict):
                 raise Stop("%s: live step %s is %s, or has no snapshot of the YOLO side taken when it was held" % (sid, x, lt.get("status")))
         for x in dead:
-            if steps.get(x, {}).get("status") != "SETTLED" or not steps[x].get("booked"):
+            # (or, under ifHeld, put back by this reorg-settle for a rebuild while the held lock was unspent)
+            put_back = posted and steps.get(x, {}).get("attempts") and steps[x].get("putBackIn") == sid and steps[x].get("status") != "SETTLED"
+            if not put_back and (steps.get(x, {}).get("status") != "SETTLED" or not steps[x].get("booked")):
                 raise Stop("%s: dead step %s is %s; only a SETTLED, booked step can be rolled back" % (sid, x, steps.get(x, {}).get("status")))
         for x in again:
             gt = steps.get(x, {})
@@ -2837,7 +2956,7 @@ class Run:
             want = json.loads(json.dumps(snap["vaultRecords"]))
             box = snap["vaultBox"]
             for r in self.runbook:
-                if r["id"] in dead:
+                if r["id"] in dead and steps[r["id"]].get("status") == "SETTLED":     # a dead step put back is un-booked already
                     dp = r["params"]
                     if r["action"] == "lock":
                         want["locks"].append([blake(bytes.fromhex(self.ref(dp["recipientTree"]))).hex(), int(dp["amount"])])
@@ -2878,14 +2997,25 @@ class Run:
                 self.log("%s: %s was never posted: DROPPED; its bytes are never sent; its payer box(es) stay reserved until the tip is past %s"
                          % (sid, x, steps[x].get("acceptedThroughHeight", steps[x].get("freshnessBound"))))
                 self.record(x, "lock DROPPED: never posted, never to be sent")
+        # The block each named step had settled in before the reorganisation, kept from the first pass on: a spend by a
+        # step's own transaction still in that block (above the fork) is the main node's chain from before, no decision.
+        before = dict(steps.get(sid, {}).get("blocksBefore") or {})
+        for x in list(p.get("live", [])) + list(p.get("dead", [])) + list(p.get("again", [])):
+            if x not in before:
+                before[x] = self.block_before(sid, x)
+        if not dry and before != steps.get(sid, {}).get("blocksBefore"):
+            self.st(sid)["blocksBefore"] = before
+            self.save()
+        ctx = (since, before)
         # 2. the chain; nothing below changes the state until every fate is known (a put-back, and a held lock lost to
         # the dead step, excepted)
         h0, _ = self.tip(ch, sid)
         self.release_dropped(ch, h0, dry)
         decided, waits = {}, []
+        rebuilt = {x for x in dead if steps[x].get("status") != "SETTLED"}     # dead steps put back for a rebuild
         order = (("dead", dead), ("live", live), ("again", again))
         if posted:
-            verdict = self.held_fate(sid, ch, live, dead, need, margin, factor, h0, dry)
+            verdict = self.held_fate(sid, ch, live, dead, need, margin, factor, h0, dry, ctx)
             if verdict == "lost":
                 again, dead, live, dropping = again + dead, [], [], True
                 order = (("again", again),)
@@ -2894,7 +3024,7 @@ class Run:
                 waits.append("the held lock %s" % live[0])
         for kind, xs in order:
             for x in xs:
-                d = self.reorg_fate(sid, ch, kind, x, need, margin, factor, dry)
+                d = self.reorg_fate(sid, ch, kind, x, need, margin, factor, dry, ctx)
                 if d is None:
                     waits.append(x)
                 else:
@@ -2927,6 +3057,14 @@ class Run:
         for x in dead:
             dt, d = steps[x], decided[x]
             delta -= max(int(dt.get("outflow", 0)), 0) + int(dt.get("credited") or 0)
+            if x in rebuilt:
+                # put back for a rebuild: none of its attempts can land now; their payer boxes are free as a dead step's
+                for att in dt["attempts"]:
+                    if att.get("reservedByAttempt") and "released" not in att:
+                        self.state["reserved"] = [b for b in self.state["reserved"] if b not in att["reservedByAttempt"]]
+                        att["released"] = h0
+                dt.update({"firstInput": dt.get("firstInput") or dt["attempts"][-1]["firstInput"],
+                           "notMined": sorted(({dt.get("txId")} | {a.get("txId") for a in dt["attempts"]}) - {None})})
             dt.update({"status": "ROLLED-BACK", "rolledBackBy": d["by"], "rolledBackByBlock": d["byBlock"], "rolledBackIn": sid})
             self.state["boxes"].pop("payment-" + x, None)
         for x in live:
@@ -2947,8 +3085,9 @@ class Run:
         self.save()
         for x in dead:
             d = decided[x]
-            self.record(x, "reorg-settle %s: ROLLED-BACK: its first input %s was spent by %s (block %d) on the final chain; it had settled in block %s"
-                        % (sid, steps[x]["firstInput"], d["by"], d["byBlock"], steps[x].get("block")))
+            self.record(x, "reorg-settle %s: ROLLED-BACK: its first input %s was spent by %s (block %d) on the final chain; it had settled in block %s%s"
+                        % (sid, steps[x]["firstInput"], d["by"], d["byBlock"], steps[x].get("block", steps[x].get("attempts", [{}])[-1].get("block")),
+                           "; not mined: %s" % ", ".join(steps[x]["notMined"]) if x in rebuilt else ""))
         for x in live:
             self.record(x, "reorg-settle %s: live: in the main node's chain in block %d; the Vault box is now %s" % (sid, decided[x]["block"], steps[x]["outputIds"][0]))
         for x in again:
@@ -2985,6 +3124,11 @@ class Run:
             return self.send_held(s)            # settled on the alt node, not yet marked DONE
         if t["status"] in PASSED:
             return t["status"]
+        if t["status"] == "SUPERSEDED" and s["action"] in TX_ACTIONS:
+            ho = self.held_over(s["id"])
+            if ho and t.get("by") == ho[1]:
+                self.log("%s is SUPERSEDED by the held lock %s: %s decides it" % (s["id"], t["by"], ho[0]))
+                return LEFT_TO_REORG
         if t["status"] in ("SUPERSEDED", "EXPIRED") and not (t["status"] == "EXPIRED" and t.get("attempts") and s["action"] in TX_ACTIONS):
             raise Stop("%s is %s; the runbook cannot go on past it" % (s["id"], t["status"]))
         if s["chain"] == "ergo" and sha256_file(self.runbook_path) != self.state.get("runbookSha256", self.runbook_sha):

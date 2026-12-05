@@ -3745,6 +3745,13 @@ class TestLeave(HeldBase):
         self.book()
         self.assertEqual(self.drive("run", "--upto", "yd"), 0)
         self.a.height = self.state()["steps"]["yh"]["acceptedThroughHeight"]
+        # yd is still in its block from before the reorganisation on the main node: no decision until it is not
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        st = self.state()
+        self.assertEqual((st["steps"]["sh"]["status"], st["steps"]["yh"]["status"], st["steps"]["rs"]["status"]), ("LEFT", "DROPPED", "NEW"))
+        self.assertIn("rs: yd: still in its block from before the reorganisation: the main node has not reorganised past it", self.log_text())
+        self.drop_tx(self.y, self.body("yd"))                         # the main node reorganises; yd is posted again
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
         self.assertEqual(self.drive("run", "--upto", "rs"), 0)
         st = self.state()
         self.assertEqual((st["steps"]["sh"]["status"], st["steps"]["yh"]["status"], st["steps"]["rs"]["status"]), ("LEFT", "DROPPED", "DONE"))
@@ -4048,7 +4055,10 @@ class TestReorgChecks(ReorgBase):
                "no live and no forkAfter": self.base() + [self.rs(again=["yx"])],
                "forkAfter as text": self.base() + [self.rs(again=["yx"], forkAfter="1000")],
                "forkAfter negative": self.base() + [self.rs(again=["yx"], forkAfter=-1)],
-               "a held lock named again": self.base() + [self.rs(again=["yh"], forkAfter=1000)]}
+               "a held lock named again": self.base() + [self.rs(again=["yh"], forkAfter=1000)],
+               # a lock or release in again beside a live lock could only stop at the snapshot check
+               "a lock named again with live": self.base() + [self.rs(live=["yh"], again=["yd"], rebuildFeeFactor=10)],
+               "a release named again with live": self.base() + [self.rs(live=["yh"], again=["yx"])]}
         for name, steps in bad.items():
             with self.subTest(case=name):
                 self.runbook(steps)
@@ -4056,7 +4066,7 @@ class TestReorgChecks(ReorgBase):
                 self.assertEqual(rc, 1, name)
                 self.assertIn("USAGE: runbook", err)
         good = {"a release named again with forkAfter": self.base() + [self.rs(again=["yx"], forkAfter=1000)],
-                "a lock named again": self.base() + [self.rs(live=["yh"], again=["yd"], rebuildFeeFactor=10)],
+                "a lock named again": self.base() + [self.rs(again=["yd"], forkAfter=1000, rebuildFeeFactor=10)],
                 "ifHeld with a guarded send-held before it": self.base() + [self.rs(live=["yh"], dead=["yd"], ifHeld="again", forkAfter=999)],
                 "an unguarded send-held without ifHeld": unguarded + [self.rs(live=["yh"], dead=["yd"])]}
         self.world()
@@ -4349,6 +4359,282 @@ class TestSavedEdges(Base):
         self.assertEqual(self.drive("run", "--upto", "ef1"), 2)
         self.assertIn("5 headers in updates of 2 take 3 updates, above maxUpdates 2; nothing sent", self.log_text())
         self.assertEqual(self.posts(self.e) + self.posts(self.e, "/transactions/check"), 0)
+
+
+def without_rs(st):
+    """The state's steps with the reorg-settle step left out (it keeps blocksBefore from its first pass)."""
+    return {k: v for k, v in st["steps"].items() if k not in ("rs", "rs2")}
+
+
+class TestBeforeTheRejoin(HeldBase):
+    """reorg-settle run while the main node still shows the chain from before the reorganisation: a step's own spend in
+    the very block it had settled in before decides nothing."""
+    YL2 = {"id": "yl2", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 300000000, "recipientTree": "$payer.ergo"}}
+
+    def test_the_held_lock_that_won_is_not_dropped_before_the_rejoin(self):
+        self.book(extra=[self.YL2])
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)        # yh held, yd mined on the main node, sh DONE on the alt node
+        st0, rec0 = self.state(), self.record_lines()
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # before the main node reorganised
+        self.assertIn("rs: yd: still in its block from before the reorganisation: the main node has not reorganised past it", self.log_text())
+        st = self.state()
+        self.assertEqual(without_rs(st), without_rs(st0))
+        for k in ("boxes", "records", "outflow", "reserved"):
+            self.assertEqual(st[k], st0[k], k)
+        self.assertEqual(st["steps"]["rs"], {"status": "NEW", "blocksBefore": {"yh": None, "yd": st0["steps"]["yd"]["blockId"]}})
+        self.assertEqual(self.record_lines(), rec0)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # still nothing
+        self.assertEqual(without_rs(self.state()), without_rs(st0))
+        self.drop_tx(self.y, self.body("yd"))                         # the rejoin really happens: the branch with yh wins
+        self.y.apply(self.body("yh"))
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        self.assertEqual((st["steps"]["yh"]["status"], st["steps"]["yd"]["status"], st["steps"]["rs"]["status"]), ("SETTLED", "ROLLED-BACK", "DONE"))
+        self.assertEqual(st["boxes"]["vault"], st0["steps"]["yh"]["outputIds"][0])
+        self.assertEqual(self.drive("run", "--upto", "yl2"), 0)       # the next Vault lock follows the live one
+
+    def test_the_dead_lock_mined_again_in_a_new_block_still_wins(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        st0 = self.state()
+        yd = self.body("yd")
+        self.drop_tx(self.y, yd)                                      # rolled back, then mined again in a new block; yh never lands
+        self.y.apply(yd)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        t = st["steps"]["yd"]
+        self.assertEqual((st["steps"]["yh"]["status"], st["steps"]["yh"]["lostTo"]), ("DROPPED", "yd"))
+        self.assertEqual((t["status"], t["settledAgainIn"], st["steps"]["rs"]["status"]), ("SETTLED", "rs", "DONE"))
+        self.assertNotEqual(t["blockId"], st0["steps"]["yd"]["blockId"])
+        self.assertEqual(t["blockIdBefore"], st0["steps"]["yd"]["blockId"])
+        self.assertEqual(st["steps"]["rs"]["blocksBefore"]["yd"], st0["steps"]["yd"]["blockId"])
+
+
+class TestBeforeTheRejoinAgain(ReorgBase):
+    REL = TestAgainWithoutHold.REL
+    book = TestAgainWithoutHold.book
+
+    def test_an_again_step_in_its_old_block_waits_until_it_is_mined_again(self):
+        self.book({"again": ["yx"], "forkAfter": 1000})
+        self.assertEqual(self.drive("run", "--upto", "yx"), 0)
+        st0 = self.state()
+        t0 = st0["steps"]["yx"]
+        n = len(self.y.sent_bodies)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # no reorganisation yet
+        self.assertIn("rs: yx: still in its block from before the reorganisation: the main node has not reorganised past it", self.log_text())
+        st = self.state()
+        self.assertEqual(without_rs(st), without_rs(st0))
+        for k in ("boxes", "records", "outflow", "reserved"):
+            self.assertEqual(st[k], st0[k], k)
+        self.assertEqual(st["steps"]["rs"], {"status": "NEW", "blocksBefore": {"yx": t0["blockId"]}})
+        self.assertEqual(len(self.y.sent_bodies), n)
+        old = self.body("yx")
+        self.drop_tx(self.y, old)                                     # now it is rolled back and mined again in a new block
+        self.y.apply(old)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        t = self.state()["steps"]["yx"]
+        self.assertEqual((t["status"], t["block"], t["blockIdBefore"]), ("SETTLED", self.y.included[old["id"]], t0["blockId"]))
+        self.assertNotEqual(t["blockId"], t0["blockId"])
+        self.assertEqual(self.state()["steps"]["rs"]["status"], "DONE")
+
+    def test_a_step_at_the_fork_point_is_not_looked_at(self):
+        self.book({"again": ["yx"], "forkAfter": 1001})
+        self.assertEqual(self.drive("run", "--upto", "yx"), 0)
+        self.assertEqual(self.state()["steps"]["yx"]["block"], 1001)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        self.assertNotIn("still in its block from before", self.log_text())
+
+
+class TestDeadStepWhileHeldCanLand(HeldBase):
+    """ifHeld, the held lock posted then LEFT, neither lock in the final chain yet: the dead step is not built afresh
+    while the held lock can still be accepted; and if the held lock lands after a put-back, it is live and the dead
+    step ROLLED-BACK."""
+
+    def left(self, gap=0):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yh"), 0)
+        self.y.height += gap                                          # yd built later than the hold: a later accepted height
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.a.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "sh"), 3)
+        self.assertEqual(self.drive("leave", "sh"), 0)
+        self.drop_tx(self.y, self.body("yd"))
+        return self.state()
+
+    def check_normal(self, st0, st):
+        yh = st0["steps"]["yh"]
+        self.assertEqual((st["steps"]["yh"]["status"], st["steps"]["yd"]["status"], st["steps"]["rs"]["status"]), ("SETTLED", "ROLLED-BACK", "DONE"))
+        self.assertEqual(st["steps"]["yd"]["rolledBackBy"], yh["txId"])
+        self.assertEqual(st["boxes"]["vault"], yh["outputIds"][0])
+        self.assertEqual(st["records"]["vault"]["locks"], [[blake(bytes.fromhex(self.etree)).hex(), 1000000000]])
+        self.assertEqual(st["outflow"]["yolo"], st0["outflow"]["yolo"] - st0["steps"]["yd"]["outflow"] + yh["outflow"])
+        for b in yh["reservedByHold"]:
+            self.assertNotIn(b, st["reserved"])
+
+    def test_dead_end(self):
+        st0 = self.left()
+        yd = self.body("yd")
+        self.y.height = st0["steps"]["yd"]["acceptedThroughHeight"] - 10
+        self.assertLessEqual(self.y.height, st0["steps"]["yh"]["acceptedThroughHeight"])
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        t = self.state()["steps"]["yd"]
+        self.assertEqual((t["status"], t.get("attempts")), ("SETTLED", None))       # not put back
+        self.assertIn("but the held lock can still be accepted through %d: not built afresh" % st0["steps"]["yh"]["acceptedThroughHeight"], self.log_text())
+        self.assertEqual(self.y.sent_bodies[-1], yd)                  # its same bytes posted again
+        self.y.apply(self.body("yh"))                                 # the held lock lands on the main node
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        self.check_normal(st0, self.state())
+
+    def test_dead_end_after_the_rebuild_was_sent(self):
+        st0 = self.left()
+        self.y.height = st0["steps"]["yd"]["acceptedThroughHeight"] - 10
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # posted again, not mined; still not built afresh
+        self.assertEqual(self.state()["steps"]["yd"]["status"], "SETTLED")
+        self.assertEqual({b["id"] for b in self.y.sent_bodies}, {st0["steps"]["yd"]["txId"]})
+        self.y.apply(self.body("yh"))
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        self.check_normal(st0, self.state())
+
+    def test_past_the_held_locks_height_it_is_put_back_and_the_held_lock_landing_still_settles(self):
+        for sent in (False, True):
+            with self.subTest(rebuild_sent=sent):
+                self.fresh()
+                st0 = self.left(gap=5)
+                old = st0["steps"]["yd"]
+                self.assertGreater(old["acceptedThroughHeight"], st0["steps"]["yh"]["acceptedThroughHeight"])
+                self.y.height = st0["steps"]["yh"]["acceptedThroughHeight"] + 1     # the held lock can no longer be accepted
+                self.assertGreaterEqual(self.y.height, old["acceptedThroughHeight"] - 10)
+                self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+                t = self.state()["steps"]["yd"]
+                self.assertEqual((t["status"], [x["txId"] for x in t["attempts"]], t["putBackIn"]), ("NEW", [old["txId"]], "rs"))
+                ids = [old["txId"]]
+                if sent:
+                    self.y.on_send = "drop"
+                    self.assertEqual(self.drive("run", "--upto", "rs"), 3)            # rebuilt, posted, not mined
+                    t = self.state()["steps"]["yd"]
+                    self.assertEqual(t["status"], "SENT")
+                    ids.append(t["txId"])
+                self.y.apply(self.body("yh"))                                         # the alt branch, with yh, wins after all
+                calls = len(self.stub_calls())
+                self.assertEqual(self.drive("run", "--upto", "rs"), 0)                # the held lock landed after all
+                self.assertEqual(len(self.stub_calls()), calls)                       # nothing built
+                st = self.state()
+                self.check_normal(st0, st)
+                t = st["steps"]["yd"]
+                self.assertEqual(t["notMined"], sorted(ids))
+                self.assertNotEqual(t["status"], "SUPERSEDED")
+                for att in t["attempts"]:
+                    for b in att["reservedByAttempt"]:
+                        self.assertNotIn(b, st["reserved"])
+                self.assertTrue(any("| yd | reorg-settle rs: ROLLED-BACK" in l and "not mined: %s" % ", ".join(sorted(ids)) in l for l in self.record_lines()))
+
+
+class TestNotMinedAndSecondRollback(AgainBase):
+    put_back = TestAttempts.put_back
+
+    def test_an_expired_newest_attempt_is_listed_not_mined(self):
+        self.put_back()
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        new_id = self.state()["steps"]["yp"]["txId"]
+        self.y.height = self.state()["steps"]["yp"]["acceptedThroughHeight"] + 1
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.y.apply(self.old)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        t = self.state()["steps"]["yp"]
+        lines = [l for l in self.record_lines() if "| yp | pause-set |" in l and "landed" in l]
+        self.assertEqual(t["notMined"], [new_id])
+        self.assertIn("landed %s; not mined: %s" % (self.old["id"], new_id), lines[-1])
+
+    def test_the_newer_attempt_landing_after_a_second_rollback_settles_it_booked_once(self):
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo", "hold": True}},
+                      {"id": "yp", "chain": "yolo", "action": "pause-set", "expect": "mined", "params": {"role": "pauseY", "until": "$tip+10"}},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1"}},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"live": ["yh"], "again": ["yp"], "rebuildMargin": 10}},
+                      {"id": "rs2", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"again": ["yp"], "rebuildMargin": 10, "forkAfter": 1010}}])
+        self.world()
+        self.approve(steps=("sh",), routes=self.routes())
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        old = self.body("yp")
+        self.drop_tx(self.y, old)
+        self.y.apply(self.body("yh"))
+        self.y.height = self.state()["steps"]["yp"]["acceptedThroughHeight"] - 10
+        self.assertEqual(self.y.height, 1010)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # put back
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # the newer attempt posted, not mined
+        t = self.state()["steps"]["yp"]
+        new_id = t["txId"]
+        with open(t["txFile"]) as f:
+            new = json.load(f)["tx"]
+        self.y.apply(old)                                             # the old one lands instead
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st1 = self.state()
+        t = st1["steps"]["yp"]
+        self.assertEqual((t["landed"], t["notMined"], [x["txId"] for x in t["attempts"]]), (old["id"], [new_id], [old["id"], new_id]))
+        with open(t["attempts"][1]["txFile"]) as f:
+            self.assertEqual(json.load(f)["txId"], new_id)
+        self.drop_tx(self.y, old)                                     # a second reorganisation rolls the old one back
+        self.assertEqual(self.drive("run", "--upto", "rs2"), 3)       # put back again
+        t = self.state()["steps"]["yp"]
+        self.assertEqual((t["status"], [x["txId"] for x in t["attempts"]]), ("NEW", [old["id"], new_id]))
+        for b in [i["boxId"] for i in new["inputs"][1:]]:
+            self.assertIn(b, self.state()["reserved"])               # the newer attempt can still land: its payer boxes kept
+        self.y.apply(new)                                             # and it does
+        self.assertEqual(self.drive("run", "--upto", "rs2"), 0)
+        st = self.state()
+        t = st["steps"]["yp"]
+        self.assertEqual((t["status"], t["txId"], t["landed"], t["notMined"], t["booked"]), ("SETTLED", new_id, new_id, [old["id"]], True))
+        self.assertEqual(st["steps"]["rs2"]["status"], "DONE")
+        self.assertEqual(st["boxes"]["pauseY"], t["outputIds"][0])
+        self.assertEqual(st["outflow"]["yolo"], st1["outflow"]["yolo"] - st1["steps"]["yp"]["outflow"] + t["outflow"])
+        self.assertEqual(len([l for l in self.record_lines() if "| yp | pause-set |" in l and "landed %s" % new_id in l]), 1)
+
+
+class TestLostInOneSave(HeldBase):
+    def test_every_live_lock_lost_is_dropped_in_one_save(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)        # yd spent the held locks' first input on the main node
+        d = self.driver()
+        r = d.Run(self.run_dir)
+        extra = self.y.add_box("held two", 10 ** 9)
+        r.state["steps"]["yh2"] = dict(json.loads(json.dumps(r.state["steps"]["yh"])), txId="cd" * 32, reservedByHold=[extra])
+        r.state["reserved"].append(extra)
+        held = r.state["steps"]["yh"]["reservedByHold"]
+        saves, orig = [], r.save
+
+        def save():
+            saves.append((r.state["steps"]["yh"]["status"], r.state["steps"]["yh2"]["status"]))
+            orig()
+        r.save = save
+        self.assertEqual(r.held_fate("rs", "yolo", ["yh", "yh2"], ["yd"], 1, 10, 2, self.y.height, False), "lost")
+        self.assertEqual(saves, [("DROPPED", "DROPPED")])            # no save holds one DROPPED and one HELD
+        st = self.state()
+        self.assertEqual([(st["steps"][x]["status"], st["steps"][x]["lostTo"]) for x in ("yh", "yh2")], [("DROPPED", "yd")] * 2)
+        for b in held + [extra]:
+            self.assertNotIn(b, st["reserved"])
+        self.assertEqual(len([l for l in self.record_lines() if "lock DROPPED: lost to yd" in l]), 2)
+
+
+class TestPlanBoundRebuilt(AgainBase):
+    def test_the_plan_bound_holds_for_a_rebuilt_step_and_its_reorg_settle(self):
+        st0 = self.book(margin=10)
+        self.y.height = st0["steps"]["yp"]["acceptedThroughHeight"] - 10
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # put back
+        r = load_driver().Run(self.run_dir, writable=False)
+        plan = {}
+        for s in r.runbook:
+            for k, n in r.request_plan(s).get("yolo", {}).items():
+                plan[k] = plan.get(k, 0) + n
+        self.y.requests = []
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)        # rebuilt, sent, settled, booked; rs decides
+        seen = self.route_counts(self.y)
+        self.assertIn("GET /blocks/at/{height}", seen)
+        for k, n in seen.items():
+            self.assertLessEqual(n, plan.get(k, 0), k)
 
 
 if __name__ == "__main__":
