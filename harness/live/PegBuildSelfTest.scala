@@ -10,7 +10,7 @@
 //   scala-cli --power run --server=false --offline --main-class PegBuildSelfTest RelayHarness.scala PegHarness.scala live/PegBuild.scala live/PegBuildSelfTest.scala -- .. ergo-headers-fork.txt yolo-headers-run.txt yolo-state-proofs.txt
 
 import org.ergoplatform._
-import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R7, R8}
+import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R7, R8}
 import scorex.crypto.hash.Blake2b256
 import sigma.VersionContext
 import sigma.ast._
@@ -187,14 +187,14 @@ object PegBuildSelfTest {
     fact(s"pause_v0 Ergo by name: PegHarness's tree (${pauseEC.tree.bytes.length} bytes)", same(pauseEC.tree, pauseByOrder(5040L)))
     for (f <- relayFiles) { val c = relays(f)
       fact(s"$f, no argument: the file's own tree (${c.tree.bytes.length} bytes, ${c.hash.take(12)}..)", c.asIs.exists(t => same(t, c.tree)) && !c.testOnly) }
-    // The README's table: the files as they stand, every placeholder left in place.
-    val readme = Seq("vault_v0.es" -> "e747a369e1d51eddce321307757870e7e958024286f9b144a86e3dfe052b5ec2",
-      "pool_v0.es" -> "bec8f258a01729b8135793d4084fb172b77b7b729005ecf12361c7b24a57f6cb",
-      "relay_y_v0.es" -> "c260d360b7a6f81da9c96112c55787343accde44134503628d55d510c3c01230",
-      "relay_y_batch_v0.es" -> "9b1ef11e8a149a9f1bac4a4f95a4abfa8be2bccfbf555e1ba562e7fc1000f099",
-      "relay_e_v0.es" -> "bc918b406aaa6187ccaf95949ae58808b67349cdd180b656f66cdd935beec4e2",
-      "relay_e_batch_v0.es" -> "df5d34d053b955c4bfd43809e70c913fe9ea0568d87889b221bd489dd723f791",
-      "relay_e_mainnet_v0.es" -> "6ac2f063807410166e9208669c00a83379650ea907c9b80105bd9002292271b2")
+    // The README's table: the files as they stand, every placeholder left in place (the README must show these hashes).
+    val readme = Seq("vault_v0.es" -> "28a0ac3d03c99faae2182edad8d8e91845ad5bf799366e8fafb92435fdf5572d",
+      "pool_v0.es" -> "91d98ecaa85c38b41877892fe80c109bdc1f15279a06c436ab6e9df98114d045",
+      "relay_y_v0.es" -> "3cc447f522fa747097af000ec4e60881bf69fe7c12b1db256aa832a77abbefdb",
+      "relay_y_batch_v0.es" -> "ec3a39bd340433bbc92b1fb7da6cfb18c616cef40d8b28c8b7aa3e6a99a7fa9e",
+      "relay_e_v0.es" -> "93650b0df6df2e9199d042fbb27798624afb0aabbf6a49559ec207cdd4b53fc2",
+      "relay_e_batch_v0.es" -> "fcdd7a70bfc9c74bd5ddfc071865d4e2bb3fb5e7ffdee7b2e95473684b88d6c3",
+      "relay_e_mainnet_v0.es" -> "f9462d5781061fa7c3c366ed7d4bf646ee23509717d239717b42aec33f3b0f69")
     val asIsOf = Map("vault_v0.es" -> vaultC, "pool_v0.es" -> poolC) ++ relays
     for ((f, h) <- readme) fact(s"$f as it stands: the README's hash ${h.take(12)}..", asIsOf(f).asIs.exists(t => hex(Blake2b256(t.bytes)) == h))
     fact("pause_v0 as it stands, 20160L and 5040L: the README's hashes 051ff9fc.., c8effe..",
@@ -449,12 +449,12 @@ object PegBuildSelfTest {
     }
     def doClaim(name: String, n: Long, h: Int, want: Boolean, short: BigInt = 0): Built = {
       val b = built(name, want)(claimSpec(n, h, Opts(expectRefuse = !want), short))
-      if (want) { pool = mine(b); pPaid = pPaid :+ ((key(n), locks(n.toInt)._2)); pPaidN :+= n }
+      if (want) { pool = mine(b); pPaid = pPaid :+ ((paidKey(key(n), locks(n.toInt)._2), locks(n.toInt)._2)); pPaidN :+= n }
       b
     }
     def doRelease(name: String, n: Long, h: Int, want: Boolean, short: BigInt = 0): Built = {
       val b = built(name, want)(releaseSpec(n, h, Opts(expectRefuse = !want), short))
-      if (want) { vault = mine(b); vPaid = vPaid :+ ((key(n), returns(n.toInt)._2)); vPaidN :+= n }
+      if (want) { vault = mine(b); vPaid = vPaid :+ ((paidKey(key(n), returns(n.toInt)._2), returns(n.toInt)._2)); vPaidN :+= n }
       b
     }
     // A refused spec's control: the same transaction with one data input swapped (the named condition lifted).
@@ -511,6 +511,25 @@ object PegBuildSelfTest {
     because(doClaim("claim lock 0 a second time (expect=refuse)", 0, E + 11, false), "already in the paid registry")
     built("  control: the same claim against the Pool box before lock 0 was paid", true)(claimSpec(0, E + 11, Opts(), self = Some(poolBefore0), paid = Some(Vector())))
     refused("  the same without expect=refuse: the builder will not make it")(claimSpec(0, E + 11, Opts()))
+    // The registry key is blake2b256(key ++ row); worked out here without PegBuild.paidKey.
+    fact("  the Pool's R4 after claim 0: blake2b256(key(0) ++ row) -> row, nothing else",
+      regHex(pool, R4) == ser(treeC(Vector((Blake2b256(key(0) ++ locks(0)._2), locks(0)._2)))))
+    // Another row under number 0 (the wallet box of P7 stands in for a false YOLO state) is another record.
+    built("claim of another row under lock number 0, after lock 0 was paid: another record", true)({
+      val (fh, fproof, frelay, fst) = proveIn(forged, yoloBase, 720, 0, "relay_e_v0.es", relayENft, 6 * COIN)
+      claim(pool, pPaid, returns, frelay, fst, pauseE, fh, boxBytes(forged), forgedRows, fproof, 0, thief, 1000000L, E + 11, Opts()) })
+    // A row the Vault could not have written: 1 unit, below MIN_LOCK.
+    val tinyRows: Rows = Vector((key(0), Blake2b256(thief.bytes) ++ long8(1L)))
+    val tiny = new ErgoBox(COIN, other, tokens(vaultNft), Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]](R4 -> treeC(tinyRows)),
+      scorex.util.bytesToId(Blake2b256("wallet box with a 1-unit row".getBytes)), 0.toShort, Y - 5)
+    val tinyClaim = built("claim of a 1-unit row under lock number 0 (expect=refuse)", false)({
+      val (th, tproof, trelay, tst) = proveIn(tiny, yoloBase, 720, 0, "relay_e_v0.es", relayENft, 6 * COIN)
+      claim(pool, pPaid, returns, trelay, tst, pauseE, th, boxBytes(tiny), tinyRows, tproof, 0, thief, 1000000L, E + 11, Opts(expectRefuse = true)) })
+    because(tinyClaim, "outside the bounds")
+    refused("paid list naming the same number and row twice")(paidRows(s"0:${hex(rec)}:${5 * COIN},0:${hex(rec)}:${5 * COIN}", "paid"))
+    fact("paid list naming number 0 with two different rows: two records, each under blake2b256(key ++ row)",
+      Try(paidRows(s"0:${hex(rec)}:${5 * COIN},0:${hex(rec)}:${6 * COIN}", "paid")).toOption.exists(r =>
+        r.size == 2 && r.forall { case (k, v) => hex(k) == hex(Blake2b256(key(0) ++ v)) }))
     val r0 = returnTo(pool, returns, pPaid, 2000 * COIN, recTree, E + 12, Opts(), peersE)
     fact("a return's funding brings the wYOLO and no value", r0.done.fundValue == 0L && r0.done.fundTokens == Seq((hex(wyolo), 2000 * COIN)) && rt(r0))
     fact("command line: return, the same spec", Try(run("return", Map("self" -> hex(boxBytes(pool)), "paid" -> s"0:${hex(rec)}:${5022 * COIN}", "amount" -> (2000 * COIN).toString,
@@ -521,6 +540,8 @@ object PegBuildSelfTest {
     fact("a release's funding brings nothing but the fee", rl0.done.fundValue == 0L && rl0.done.fundTokens.isEmpty && rt(rl0))
     val vaultBefore0 = vault
     doRelease("release return 0: 2,000 YOLO", 0, Y + 11, true)
+    fact("  the Vault's R5 after release 0: blake2b256(key(0) ++ row) -> row, nothing else",
+      regHex(vault, R5) == ser(treeC(Vector((Blake2b256(key(0) ++ returns(0)._2), returns(0)._2)))))
     because(doRelease("release return 0 a second time (expect=refuse)", 0, Y + 12, false), "already in the paid registry")
     built("  control: the same release against the Vault box before return 0 was paid", true)(releaseSpec(0, Y + 12, Opts(), self = Some(vaultBefore0), paid = Some(Vector())))
     // A state proof that does not show the source box under the header: a refusal (nothing printed), also with
@@ -680,15 +701,15 @@ object PegBuildSelfTest {
     fact("  the header is not the relay's tip: its lookup proofs run in the tip's chain and the whole tree",
       hex(collBytes(bc.spec.data(0).additionalRegisters(R7))) != hex(Blake2b256(collBytes(bc.spec.ins.head.vars(1.toByte)))) &&
         !bc.spec.notes.exists(_.contains("not on the relay's best chain")))
-    pool = mine(bc); pPaid = pPaid :+ ((key(7), locks(7)._2)); pPaidN :+= 7L
+    pool = mine(bc); pPaid = pPaid :+ ((paidKey(key(7), locks(7)._2), locks(7)._2)); pPaidN :+= 7L
     doClaim("claim lock 6 after lock 7: the paid list now runs 7, 6", 6, E + 2722, true)
     cliCase(false, s"claim of lock 8, paid list ${pPaidN.mkString(",")} out of order", 8, E + 2723)
     val vw = capOf(vault)._1.toInt + 2880   // the Vault's current window start plus 2880: the next window's first block
     val edge = built(s"release return 5 at $vw, exactly window start + 2,880: a new window", true)(releaseSpec(5, vw, Opts(span = 100)))
     fact(s"  a release opening a window reports through = height + 80 (${vw + 80})", edge.through.contains(vw + 80), s"through ${edge.through}")
-    vault = mine(edge); vPaid = vPaid :+ ((key(5), returns(5)._2)); vPaidN :+= 5L
+    vault = mine(edge); vPaid = vPaid :+ ((paidKey(key(5), returns(5)._2), returns(5)._2)); vPaidN :+= 5L
     val br = built(s"release return 6 at ${vw + 1}, the header buried under 12 relay records", true)(buriedRelease(6, vw + 1, 12))
-    vault = mine(br); vPaid = vPaid :+ ((key(6), returns(6)._2)); vPaidN :+= 6L
+    vault = mine(br); vPaid = vPaid :+ ((paidKey(key(6), returns(6)._2), returns(6)._2)); vPaidN :+= 6L
     val inVault2 = vault.value - COIN; val outside2 = SUPPLY - toks(pool.additionalTokens)(1)._2
     fact(s"books: Vault holds ${inVault2 / COIN} YOLO = wYOLO outside the Pool ${outside2 / COIN} + lock 8 (1 YOLO, not yet claimed)", inVault2 == outside2 + COIN)
 

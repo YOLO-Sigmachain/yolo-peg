@@ -23,9 +23,10 @@
   //                  by tokens(0) being its VAULT_NFT; this script does not check it.
   //   R4 AvlTree     locks: blake2b256(8-byte lock number) -> recipient script hash on
   //                  Ergo (32 bytes) ++ amount (8 bytes). Only ever inserted into.
-  //   R5 AvlTree     returns already paid: the Pool's return key (pool_v0.es keys a
-  //                  return by blake2b256 of its 8-byte return number) -> the Pool's
-  //                  row, copied as it stands. Only ever inserted into.
+  //   R5 AvlTree     returns already paid: blake2b256(the Pool's return key ++ the
+  //                  Pool's row) -> the row, copied as it stands (pool_v0.es keys a
+  //                  return by blake2b256 of its 8-byte return number). Only ever
+  //                  inserted into.
   //   R6 Long        the number the next lock will take.
   //   R7 Coll[Long]  release cap: (YOLO height the current window started, amount
   //                  released in that window).
@@ -58,16 +59,30 @@
   //                8 the proof for inserting the return into this box's R5.
   //   Checked here: the header is on the relay's best chain with DEPTH times its
   //   difficulty of work on top; the Pool box, holding POOL_NFT at tokens(0), was in
-  //   Ergo's state at that header; the return row is there and not yet in R5 here; its
-  //   amount is above 0; OUTPUTS(1)'s script hashes to the row's recipient and holds at
-  //   least the amount in value; the window cap allows it; HEIGHT is past the pause
-  //   box's R4; R5 gains the return; R4 and R6 unchanged.
+  //   Ergo's state at that header; the return row is there, is exactly 40 bytes, and
+  //   its amount is within the bounds pool_v0.es puts on a return (MIN_RETURN to half of
+  //   LIMIT); that key and row are not yet in R5 here; OUTPUTS(1)'s script hashes to the
+  //   row's recipient and holds at least the amount in value; the window cap allows it;
+  //   HEIGHT is past the pause box's R4; R5 gains the return; R4 and R6 unchanged.
   //
   // Nuance: R4 only grows, so pool_v0.es can prove a lock from any buried Vault box made
   // after it. pool_v0.es never removes a return from its R5 either, so a release may be
-  // proven from any buried Pool box, not only the latest one. pool_v0.es caps a single
-  // return at half of LIMIT, so every row fits as the first release of a new window,
+  // proven from any buried Pool box, not only the latest one. A row outside the Pool's
+  // bounds is never paid, so every row paid fits as the first release of a new window,
   // whenever that comes.
+  //
+  // Paid records: R5 is keyed by the return key and the row together. Within one history
+  // of Ergo a return number has one row and is paid once. A row with the same number but
+  // other bytes can only come from another history of Ergo (a reorganisation deeper than
+  // DEPTH, or a false state buried on the relay); it is a different record and may be
+  // paid too. So a false state cannot use up the number of a later honest return, and a
+  // row the Pool could not have written (another length, an amount out of bounds) is
+  // never paid or put into R5.
+  //
+  // Windows: a new window starts no more than SLACK blocks behind HEIGHT and not before
+  // the old start plus WINDOW, so windows never overlap. Each window pays at most LIMIT,
+  // so any WINDOW blocks in a row pay out at most twice LIMIT (the end of one window and
+  // the start of the next).
   //////////////////////////////////////////////////////////
 
   // The three NFT ids below are placeholders (all zeros). The real values must be the
@@ -87,6 +102,7 @@
   val WINDOW    = 2880          // YOLO blocks in one cap window
   val SLACK     = 80L           // how far behind the current height a new window may start
   val MIN_LOCK  = 1000000000L   // 1 YOLO
+  val MIN_RETURN = 1000000000L  // the Pool's return minimum (pool_v0.es MIN_RETURN); keep the two equal
   // The most that may be released in one window: 10,044 YOLO. It is a constant, so it
   // stays the same when the block reward falls. pool_v0.es caps its claims at the same
   // amount.
@@ -142,13 +158,15 @@
     val poolBytes = getVar[Coll[Byte]](4).get
     val pool      = Global.deserializeTo[Box](poolBytes)
     val poolOk    = hdr.stateRoot.get(pool.id, getVar[Coll[Byte]](5).get).get == poolBytes && pool.tokens(0)._1 == POOL_NFT
-    // 4. The return is recorded in it, and has not been paid here before: inserting a
-    //    key already in R5 fails, so no return is paid twice. The row is recipient
-    //    script hash (32) ++ amount (8), as pool_v0.es writes it.
+    // 4. The return is recorded in it, and has not been paid here before. The row is
+    //    looked up by the return key, and R5 is keyed by the hash of the return key and
+    //    the row together: inserting a key already in R5 fails, so no record is paid
+    //    twice. The row is recipient script hash (32) ++ amount (8), as pool_v0.es
+    //    writes it.
     val key     = getVar[Coll[Byte]](6).get
     val row     = pool.R5[AvlTree].get.get(key, getVar[Coll[Byte]](7).get).get
     val amount  = byteArrayToLong(row.slice(32, 40))
-    val newPaid = paid.insert(Coll((key, row)), getVar[Coll[Byte]](8).get).get
+    val newPaid = paid.insert(Coll((blake2b256(key ++ row), row)), getVar[Coll[Byte]](8).get).get
     // 5. Pay the recipient named in the record. The Vault gives up exactly the amount;
     //    the payment box may hold more, topped up from other inputs. Its tokens and
     //    registers are not checked.
@@ -159,16 +177,20 @@
     //    start is kept and the amount is added.
     val outCap   = out.R7[Coll[Long]].get
     val fresh    = HEIGHT.toLong >= cap(0) + WINDOW
-    // A new window must start within SLACK blocks of now. Without that, the start could
-    // be set far in the past, every later release would open a fresh window, and the cap
-    // would never bind.
-    val startOk  = if (fresh) outCap(0) <= HEIGHT.toLong && outCap(0) >= HEIGHT.toLong - SLACK else outCap(0) == cap(0)
+    // A new window must start within SLACK blocks of now, and not before the old window
+    // ends. Without the first, the start could be set far in the past, every later
+    // release would open a fresh window, and the cap would never bind. Without the second,
+    // a start set back into the old window would let the next window open SLACK blocks
+    // early.
+    val startOk  = if (fresh) outCap(0) <= HEIGHT.toLong && outCap(0) >= max(HEIGHT.toLong - SLACK, cap(0) + WINDOW) else outCap(0) == cap(0)
     val used     = (if (fresh) 0L else cap(1)) + amount
     val capOk    = outCap.size == 2 && startOk && outCap(1) == used && used <= LIMIT
 
-    // The row's amount must be above zero. The lock tree and lock counter carry over;
-    // the paid tree gains this return.
-    relayOk && notPaused && onBest && buried && poolOk && payOk && capOk && amount > 0L &&
+    // The row must be exactly 40 bytes and its amount within the bounds pool_v0.es puts
+    // on a return, so a row the Pool could not have written is never paid. The lock tree
+    // and lock counter carry over; the paid tree gains this return.
+    relayOk && notPaused && onBest && buried && poolOk && payOk && capOk &&
+      row.size == 40 && amount >= MIN_RETURN && amount <= LIMIT / 2L &&
       out.R4[AvlTree].get == locks && out.R5[AvlTree].get == newPaid && out.R6[Long].get == nextLock
   } else { false }
 

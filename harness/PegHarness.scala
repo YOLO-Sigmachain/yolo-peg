@@ -34,6 +34,8 @@ object PegHarness {
   // "until" is not in the box: it is R4 of the pause box a release or claim reads beside the relay.
   case class S(grow: Rows, paid: Rows, next: Long, capStart: Long, capUsed: Long, held: Long, until: Long = 0)
   def key(n: Long): Array[Byte] = Blake2b256(long8(n))
+  // A registry is keyed by the record's key and row together: blake2b256(key ++ row) -> row.
+  def paidKey(k: Array[Byte], row: Array[Byte]): Array[Byte] = Blake2b256(k ++ row)
   def regs(s: S): Regs = Map(
     R4 -> AvlTreeConstant(tree(prover(s.grow).digest)), R5 -> AvlTreeConstant(tree(prover(s.paid).digest)),
     R6 -> LongConstant(s.next), R7 -> LongArrayConstant(Array(s.capStart, s.capUsed)))
@@ -54,7 +56,8 @@ object PegHarness {
                   payHash: Boolean = true, payDelta: Long = 0, capStart: Option[Long] = None, short: BigInt = 0,
                   onBest: Boolean = true, inState: Boolean = true, relayToken: Boolean = true, fakeSource: Boolean = false,
                   keyOverride: Option[Array[Byte]] = None, swapToken: Boolean = false, recipientSize: Int = 32, staleBy: Int = 0,
-                  pauseToken: Boolean = true, noPause: Boolean = false, swapData: Boolean = false, extraData: Boolean = false)
+                  pauseToken: Boolean = true, noPause: Boolean = false, swapData: Boolean = false, extraData: Boolean = false,
+                  capUsed: Option[Long] = None)
 
   var curHeight = 0   // the height of the transaction being built; outputs are created at it
   def outBox(isVault: Boolean, s: S, b: Bend): ErgoBoxCandidate = {
@@ -62,7 +65,7 @@ object PegHarness {
     var r: Regs = if (isVault) regs(s) else poolRegs(s)
     if (b.nextDelta != 0) r = r + (R6 -> LongConstant(s.next + b.nextDelta))
     if (b.breakCap) r = r + (R7 -> LongArrayConstant(Array(s.capStart, s.capUsed + 1)))
-    b.capStart.foreach(cs => r = r + (R7 -> LongArrayConstant(Array(cs, s.capUsed))))
+    b.capStart.foreach(cs => r = r + (R7 -> LongArrayConstant(Array(cs, b.capUsed.getOrElse(s.capUsed)))))
     val t = if (b.moveScript) otherTree else if (isVault) vaultTree else poolTree
     if (isVault) new ErgoBoxCandidate(s.held + b.heldDelta, t, ch, if (b.dropNft) tokens() else tokens(vaultNft), r)
     else new ErgoBoxCandidate(YOLO + b.valueDelta, t, ch,
@@ -114,8 +117,9 @@ object PegHarness {
     val rowOpt = src.grow.find(e => hex(e._1) == hex(k)).map(_._2)
     val row = rowOpt.getOrElse(new Array[Byte](40))
     val amount = java.nio.ByteBuffer.wrap(row.slice(32, 40)).getLong
+    val pk = paidKey(k, row)   // the record's key in this side's registry
     val fresh = height.toLong >= s.capStart + (if (isVault) 2880 else 720)
-    val honest = s.copy(paid = if (s.paid.exists(e => hex(e._1) == hex(k))) s.paid else s.paid :+ ((k, row)), held = s.held - amount,
+    val honest = s.copy(paid = if (s.paid.exists(e => hex(e._1) == hex(pk))) s.paid else s.paid :+ ((pk, row)), held = s.held - amount,
       capStart = if (fresh) height.toLong else s.capStart, capUsed = (if (fresh) 0L else s.capUsed) + amount)
     val claimed = if (b.breakOther) honest.copy(grow = honest.grow :+ ((key(999), new Array[Byte](40)))) else honest
     val recipientTree = otherTree
@@ -127,7 +131,7 @@ object PegHarness {
       2.toByte -> ByteArrayConstant(lookupProof(prover(bestEntries), hd.id)), 3.toByte -> ByteArrayConstant(lookupProof(prover(allEntries), hd.id)),
       4.toByte -> ByteArrayConstant(srcBytes), 5.toByte -> ByteArrayConstant(lookupProof(prover(stateEntries), srcBox.id)),
       6.toByte -> ByteArrayConstant(k), 7.toByte -> ByteArrayConstant(lookupProof(prover(src.grow), k)),
-      8.toByte -> ByteArrayConstant(insertProof(prover(s.paid), k, row).getOrElse(Array[Byte]())))
+      8.toByte -> ByteArrayConstant(insertProof(prover(s.paid), pk, row).getOrElse(Array[Byte]())))
     val self = if (isVault) vaultBox(s) else poolBox(s)
     val data = if (b.noPause) IndexedSeq(relay) else if (b.swapData) IndexedSeq(pauseBoxIn, relay) else IndexedSeq(relay, pauseBoxIn)
     (evaluateN(if (isVault) vaultTree else poolTree, self, IndexedSeq(outBox(isVault, claimed, b), payOut), vars, data, height), honest)
@@ -375,6 +379,41 @@ object PegHarness {
       vaultTree = keepV; poolTree = keepP
     }
 
+    // The registry is keyed by blake2b256(key ++ row). A false state of the other side (a header buried on the relay by
+    // whoever can) is stood in for by a source box holding the row given; it carries the other side's NFT, as such a
+    // box would. Each payout comes on a fresh box, in a fresh window.
+    println("\n== Paid registry: rows the other side could not write, and records with the same number ==")
+    val ergoOther = load(args(1)).find(h => h.height == 1924818 && h.tag == "main").get
+    for ((side, name, base, other, tip, minName) <- Seq((P, "Pool", yoloBase, yoloBase, 5000, "the Vault's MIN_LOCK"),
+                                                          (V, "Vault", ergoBase, ergoOther, 1925000, "the Pool's MIN_RETURN"))) {
+      pauseTree = if (side == V) pauseY else pauseE
+      val kind = if (side == V) "release" else "claim"
+      val h0 = if (side == V) Y0 + 50000 else E0 + 50000
+      val s0 = S(Vector(), Vector(), 0, 0, 0, if (side == V) 40000 * YOLO else SUPPLY + 1)
+      def src(rows: (Long, Array[Byte])*): S =
+        S(rows.map { case (n, r) => (key(n), r) }.toVector, Vector(), rows.size.toLong, 0, 0, if (side == V) SUPPLY else 40000 * YOLO)
+      def row(amount: Long): Array[Byte] = rec ++ long8(amount)
+      def one(r: Array[Byte], s: S = s0, h: Int = h0): (Result, S) = pay(side, s, src((0L, r)), key(0), base, h, tip)
+      check(s"$name: $kind of a forged row of 1 unit", false, one(row(1L))._1)
+      check(s"$name: $kind of a forged row one unit under $minName (1 YOLO)", false, one(row(YOLO - 1))._1)
+      check(s"$name: $kind of a forged row one unit over half the cap", false, one(row(LIMIT / 2 + 1))._1)
+      check(s"$name: $kind of a row of exactly the minimum, 1 YOLO", true, one(row(YOLO))._1)
+      check(s"$name: $kind of a row of exactly half the cap, 5,022 YOLO", true, one(row(LIMIT / 2))._1)
+      check(s"$name: $kind of a forged 41-byte row (10 YOLO, one byte more)", false, one(row(10 * YOLO) ++ Array[Byte](0))._1)
+      val big = row(10 * YOLO) ++ new Array[Byte](65000 - 40)
+      check(s"$name: $kind of a forged ${big.length}-byte row (10 YOLO, then padding)", false, one(big)._1)
+      // A forged in-bounds row takes number 0 first; the honest row with that number is a different record.
+      val honestRow = row(7 * YOLO)
+      val f1 = one(row(YOLO)); check(s"$name: forged in-bounds row (1 YOLO) paid at number 0", true, f1._1)
+      val f2 = one(honestRow, f1._2, h0 + 1); check(s"$name:   then the honest row (7 YOLO) at number 0: a second record", true, f2._1)
+      check(s"$name:   the same honest row a second time", false, one(honestRow, f2._2, h0 + 2)._1)
+      // The same number and row, proven again through another header (a later box of the other side, one record on).
+      val h1 = one(honestRow); check(s"$name: honest row (7 YOLO) at number 0 paid", true, h1._1)
+      val later = src((0L, honestRow), (1L, row(3 * YOLO)))
+      check(s"$name:   the same number and row proven from another header", false, pay(side, h1._2, later, key(0), other, h0 + 1, tip)._1)
+      check(s"$name:   control: number 1 proven from that header", true, pay(side, h1._2, later, key(1), other, h0 + 1, tip)._1)
+    }
+
     println("\n== The pause box itself (pause_v0.es) ==")
     for ((_, name, _, pt, week) <- sides) {
       pauseTree = pt
@@ -483,23 +522,52 @@ object PegHarness {
         println(s"      $tag 10,044 out from block $h1; the next payout may come at $end, ${end - h1} blocks after the first")
       }
     }
-    // For comparison, the steady state, whatever R7 started as: a new window may start up to SLACK blocks back, so the
-    // caps of three windows can leave within WINDOW - SLACK + 2 blocks.
+    // The steady state, whatever R7 started as: a new window starts no earlier than the old start + WINDOW and no more
+    // than SLACK blocks back, so windows never overlap. Two caps can still leave on adjacent blocks (the last block of
+    // one window and the first of the next), but a third needs another WINDOW blocks.
     for ((side, name, window, slack) <- Seq((V, "Vault", 2880L, 80L), (P, "Pool", 720L, 20L))) {
       pauseTree = if (side == V) pauseY else pauseE
       val src = S(capSrcRows, Vector(), 7, 0, 0, if (side == V) SUPPLY else 40000 * YOLO)
       val base = if (side == V) ergoBase else yoloBase; val tip = if (side == V) 1925000 else 5000
       def p(s: S, n: Long, h: Long, b: Bend = Bend()): (Result, S) = pay(side, s, src, key(n), base, h.toInt, tip, b)
-      val c = 2000000L; val first = c + window - 1; val w2 = c + window - slack; val w3 = w2 + window
+      val c = 2000000L; val first = c + window - 1; val w2 = c + window; val w3 = w2 + window
       val tag = s"$name, steady state:"
       var s = S(Vector(), Vector(), 0, c, 0, if (side == V) 40000 * YOLO else SUPPLY + 1)
       var r = p(s, 0, first); check(s"$tag 5,022 on the last block of a window ($first)", true, r._1); s = r._2
       r = p(s, 1, first); check(s"$tag   5,022 more on that block: 10,044", true, r._1); s = r._2
-      r = p(s, 2, c + window, Bend(capStart = Some(w2))); check(s"$tag   next block: new window, start set $slack back to $w2", true, r._1); s = r._2.copy(capStart = w2)
-      r = p(s, 3, c + window); check(s"$tag   5,022 more in that window: 10,044", true, r._1); s = r._2
+      check(s"$tag   next block: new window, start set $slack back to ${w2 - slack}", false, p(s, 2, w2, Bend(capStart = Some(w2 - slack)))._1)
+      r = p(s, 2, w2); check(s"$tag   next block: new window, start = HEIGHT ($w2)", true, r._1); s = r._2
+      r = p(s, 3, w2); check(s"$tag   5,022 more in that window: 10,044", true, r._1); s = r._2
+      check(s"$tag   reset at ${w2 + window - slack}, its start + WINDOW - SLACK, count restarted", false,
+        p(s, 4, w2 + window - slack, Bend(capStart = Some(w2 + window - slack), capUsed = Some(5022 * YOLO)))._1)
       r = p(s, 4, w3); check(s"$tag   at $w3, $w2 + WINDOW: a third window", true, r._1); s = r._2
       r = p(s, 5, w3); check(s"$tag   5,022 more in the third window: 10,044", true, r._1); s = r._2
-      println(s"      $tag 30,132 out between blocks $first and $w3, ${w3 - first + 1} blocks (WINDOW is $window)")
+      println(s"      $tag 30,132 out between blocks $first and $w3, ${w3 - first + 1} blocks (WINDOW is $window); the most out in any " +
+        s"$window blocks in a row is 20,088, as in blocks $first to ${first + window - 1} (paid on $first and $w2)")
+    }
+
+    // Where a new window may start: within SLACK of HEIGHT and not before the old start + WINDOW.
+    println("\n== Where a new window may start ==")
+    for ((side, name, window, slack) <- Seq((V, "Vault", 2880L, 80L), (P, "Pool", 720L, 20L))) {
+      pauseTree = if (side == V) pauseY else pauseE
+      val src = S(capSrcRows, Vector(), 7, 0, 0, if (side == V) SUPPLY else 40000 * YOLO)
+      val base = if (side == V) ergoBase else yoloBase; val tip = if (side == V) 1925000 else 5000
+      def p(s: S, n: Long, h: Long, b: Bend = Bend()): Result = pay(side, s, src, key(n), base, h.toInt, tip, b)._1
+      val c = 2000000L
+      val s = S(Vector(), Vector(), 0, c, 5022 * YOLO, if (side == V) 40000 * YOLO else SUPPLY + 1)   // window from c, half used
+      val hA = c + window + slack / 2   // the last window began less than WINDOW + SLACK ago
+      val tag = s"$name, window from $c:"
+      check(s"$tag new window at $hA, start set SLACK back (${hA - slack})", false, p(s, 0, hA, Bend(capStart = Some(hA - slack))))
+      check(s"$tag   start = HEIGHT ($hA)", true, p(s, 0, hA))
+      check(s"$tag   start = old start + WINDOW (${c + window}), the earliest allowed", true, p(s, 0, hA, Bend(capStart = Some(c + window))))
+      check(s"$tag   start one block before that (${c + window - 1})", false, p(s, 0, hA, Bend(capStart = Some(c + window - 1))))
+      check(s"$tag   start one block ahead of HEIGHT (${hA + 1})", false, p(s, 0, hA, Bend(capStart = Some(hA + 1))))
+      check(s"$tag reset at ${c + window - slack}, old start + WINDOW - SLACK, start = HEIGHT", false,
+        p(s, 0, c + window - slack, Bend(capStart = Some(c + window - slack), capUsed = Some(5022 * YOLO))))
+      check(s"$tag reset at ${c + window}, old start + WINDOW, start = HEIGHT", true, p(s, 0, c + window))
+      val hB = c + window + slack + 5   // idle for more than WINDOW + SLACK: a start SLACK back is still allowed
+      check(s"$tag new window at $hB, start set SLACK back (${hB - slack}), after old start + WINDOW", true, p(s, 0, hB, Bend(capStart = Some(hB - slack))))
+      check(s"$tag   start SLACK + 1 back (${hB - slack - 1})", false, p(s, 0, hB, Bend(capStart = Some(hB - slack - 1))))
     }
 
     println(s"\nTOTAL: $pass passed, $fail failed")

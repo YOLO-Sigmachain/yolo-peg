@@ -111,6 +111,7 @@ object PegBuild {
   // ---------- what the builder assumes of the contracts; the interpreter has the last word on each ----------
   val COIN = 1000000000L
   val LIMIT = 10044L * COIN                       // LIMIT in vault_v0.es and pool_v0.es
+  val MIN_LOCK = COIN; val MIN_RETURN = COIN      // the least lock (vault_v0.es) and return (pool_v0.es); a payout needs at least the other side's
   val VAULT_WINDOW = 2880L; val POOL_WINDOW = 720L // WINDOW in each
   val VAULT_DEPTH = 30; val POOL_DEPTH = 720      // DEPTH in each as the files stand; used for notes only
   val PER_BYTE = 360L                             // Ergo's default least value per box byte; a YOLO node inherits it
@@ -151,6 +152,8 @@ object PegBuild {
   def q(s: String): String = "\"" + s.flatMap {
     case '"' => "\\\""; case '\\' => "\\\\"; case '\n' => "\\n"; case c if c < ' ' => "\\u%04x".format(c.toInt); case c => c.toString } + "\""
   def key(n: Long): Array[Byte] = Blake2b256(long8(n))
+  // A Vault's or Pool's registry of paid records is keyed by the record's key and row together.
+  def paidKey(k: Array[Byte], row: Array[Byte]): Array[Byte] = Blake2b256(k ++ row)
   def treeC(rows: Rows): EvaluatedValue[_ <: SType] = AvlTreeConstant(tree(prover(rows).digest))
   def toks(c: Toks): Seq[(String, Long)] = c.toArray.toSeq.map(t => (hex(t._1.toArray), t._2))
   def mkToks(ts: Seq[(String, Long)]): Toks = Colls.fromArray(ts.map(t => (Digest32Coll @@ coll(unhex(t._1)), t._2)).toArray)
@@ -187,6 +190,8 @@ object PegBuild {
   }
 
   // Records of a Vault or Pool as arguments: recipientHex:amount,... in number order; paid: number:recipientHex:amount,...
+  // A paid entry goes into the registry under blake2b256(key(number) ++ row). The same number may appear twice with two
+  // different rows (records of two histories of the other chain); the same number and row may not.
   def recordRows(s: String, what: String): Rows = list(s).zipWithIndex.map { case (e, i) =>
     val p = e.split(":"); need(p.length == 2, s"$what: entry ${i + 1} is not recipientHex:amount")
     val r = hexArg(p(0), what); need(r.length == 32, s"$what: entry ${i + 1}: the recipient is not 32 bytes")
@@ -197,8 +202,9 @@ object PegBuild {
       val p = e.split(":"); need(p.length == 3, s"$what: entry ${i + 1} is not number:recipientHex:amount")
       need(p(0).matches("[0-9]{1,18}") && p(2).matches("[0-9]{1,19}"), s"$what: entry ${i + 1}: number or amount is not a whole number")
       val r = hexArg(p(1), what); need(r.length == 32, s"$what: entry ${i + 1}: the recipient is not 32 bytes")
-      (key(p(0).toLong), r ++ long8(p(2).toLong)) }.toVector
-    need(rows.map(x => hex(x._1)).distinct.size == rows.size, s"$what: a number is paid twice")
+      val row = r ++ long8(p(2).toLong)
+      (paidKey(key(p(0).toLong), row), row) }.toVector
+    need(rows.map(x => hex(x._1)).distinct.size == rows.size, s"$what: a record (number and row) is paid twice")
     rows
   }
   def hasKey(rows: Rows, k: Array[Byte]): Boolean = rows.exists(e => hex(e._1) == hex(k))
@@ -279,12 +285,12 @@ object PegBuild {
 
   // The reviewed contracts. Each value is the blake2b256 of the MARKER tree: the file compiled with markerFor(name) in
   // place of every id and key it defines, MAX_PAUSE_BLOCKS as keyed, FLOOR and DEPTH as the file has them. Generated
-  // from the .es files at commit d1acf33572590933330c12b62c6c1e5ede668ac4. A file whose marker tree hashes to anything
-  // else is not compiled.
-  val PINNED_COMMIT = "d1acf33572590933330c12b62c6c1e5ede668ac4"
+  // (pinHashOf) from the reviewed .es files as they stand in this repository. A file whose marker tree hashes to
+  // anything else is not compiled.
+  val PINNED_SOURCE = "the reviewed .es files as they stand in this repository"
   val PINNED: Map[(String, Option[String]), String] = Map(
-    ("vault_v0.es", None) -> "a52bc09a2ef0b374a285e1397a1fcb7d479462928cd42ec7c259124f43e6c4eb",
-    ("pool_v0.es", None) -> "927bad74f14cc5e54921c4f08227ed887829413926d12ac6d42001d6553fa1ef",
+    ("vault_v0.es", None) -> "90db7e268d62b6c5f645a00a955f2bb00541eaaa3f8a8ec2b7557bbe1dfe7c76",
+    ("pool_v0.es", None) -> "78ee267cb693b6aa9a65cec94c7b8851554af571b86ce584f3bbe600d0a03c3b",
     ("pause_v0.es", Some("20160L")) -> "d5ce9270845f6afd5a07aa61468e1bb83a8562d895e56298d9e6a356944dac13",
     ("pause_v0.es", Some("5040L")) -> "013c5501f0100519ef06ab6d610c37e40aa8014af74cf921fb40d44144e0368e",
     ("relay_y_v0.es", None) -> "3cc447f522fa747097af000ec4e60881bf69fe7c12b1db256aa832a77abbefdb",
@@ -408,7 +414,7 @@ object PegBuild {
     val pinTree = Try(compileSrc(pinSrc)).getOrElse(throw BuildError(s"$file: the marker source does not compile"))
     val pinHash = hex(Blake2b256(pinTree.bytes))
     need(PINNED.get((file, maxPause)).contains(pinHash),
-      s"$file: not the reviewed contract: its marker tree hashes to $pinHash, not to the pin ${PINNED.get((file, maxPause)).getOrElse("(none)")} (commit ${PINNED_COMMIT.take(7)})")
+      s"$file: not the reviewed contract: its marker tree hashes to $pinHash, not to the pin ${PINNED.get((file, maxPause)).getOrElse("(none)")} (pinned from $PINNED_SOURCE)")
     val (src, changes) = substitute(src0, vals)
     val tree = Try(compileSrc(src)).getOrElse(throw BuildError(s"$file: does not compile with these values"))
     // The tree differs from the file's only in the ids and keys: compile once more with distinct marker values in their
@@ -441,7 +447,7 @@ object PegBuild {
     sb ++= "the source differs from the file only on those lines: yes\n"
     if (c.changes.exists(x => ID_NAMES.contains(x.name) || SIGNER_NAMES.contains(x.name)))
       sb ++= "the tree differs from the file's (compiled with distinct markers in place of the ids and keys) only in the ids and keys: yes\n"
-    sb ++= s"marker tree (every id and key a fixed marker; FLOOR and DEPTH as the file has them): blake2b256 ${c.pinHash}, the pin from commit ${PINNED_COMMIT.take(7)}: yes\n"
+    sb ++= s"marker tree (every id and key a fixed marker; FLOOR and DEPTH as the file has them): blake2b256 ${c.pinHash}, the pin of $PINNED_SOURCE: yes\n"
     c.notes.foreach(n => sb ++= s"note: $n\n")
     c.asIs.foreach(t => sb ++= s"file as it stands${if (c.file == "pause_v0.es") " (MAX_PAUSE_BLOCKS given, placeholder keys)" else ""}: ${t.bytes.length} bytes, blake2b256 ${hex(Blake2b256(t.bytes))}\n")
     sb ++= s"tree bytes: ${c.tree.bytes.length}\nblake2b256: ${c.hash}\nhex: ${hex(c.tree.bytes)}\n"
@@ -945,19 +951,28 @@ object PegBuild {
     val k = key(n)
     val row = srcRows.find(e => hex(e._1) == hex(k)).map(_._2).getOrElse(throw BuildError(s"record $n is not in the $other box's records"))
     val amount = rowAmount(row)
-    val already = hasKey(paid, k)
+    // The contract pays only a row the other side could have written: 40 bytes, amount from its minimum to half of LIMIT.
+    val minOther = if (isVault) MIN_RETURN else MIN_LOCK
+    if (row.length != 40 || amount < minOther || amount > LIMIT / 2)
+      notes :+= s"record $n is outside the bounds the $other writes (40 bytes, amount $minOther to ${LIMIT / 2}): the contract refuses to pay it"
+    // The registry key: the record's key and row together. Another row under the same number is another record.
+    val pk = paidKey(k, row)
+    val already = hasKey(paid, pk)
     if (already) {
       need(o.expectRefuse, s"record $n is already paid here; pass expect=refuse to build the spec the node must refuse")
       notes :+= s"record $n is already in the paid registry: the spec carries its lookup proof there, and the contract's insert of it fails"
     }
-    val insProof = if (already) lookupProof(prover(paid), k) else insertProof(prover(paid), k, row).get
-    val newPaid = if (already) paid else paid :+ ((k, row))
+    val insProof = if (already) lookupProof(prover(paid), pk) else insertProof(prover(paid), pk, row).get
+    val newPaid = if (already) paid else paid :+ ((pk, row))
     need(hex(Blake2b256(payTree.bytes)) == hex(row.slice(0, 32)), s"payTree does not hash to the recipient in record $n")
-    // The window cap, as the contract keeps it: a new window opens once WINDOW blocks have passed since the start.
+    // The window cap, as the contract keeps it: a new window opens once WINDOW blocks have passed since the start. Its
+    // start must be at most HEIGHT, no more than SLACK behind it, and not before the old start + WINDOW; the build height
+    // meets all three at HEIGHT = height and for SLACK blocks after.
     val (cs, cu) = capOf(self); val window = if (isVault) VAULT_WINDOW else POOL_WINDOW
     val fresh = height.toLong >= cs + window
     val cs2 = if (fresh) height.toLong else cs; val cu2 = (if (fresh) 0L else cu) + amount
-    notes :+= (if (fresh) s"a new cap window opens at $height" else s"cap window from $cs continues") + s": ${cu2} of $LIMIT used after this payout"
+    notes :+= (if (fresh) s"a new cap window opens at $height (a start may not be before ${cs + window}, the old start + WINDOW)" else s"cap window from $cs continues") +
+      s": ${cu2} of $LIMIT used after this payout"
     if (cu2 > LIMIT) notes :+= s"window cap: $cu2 is over the cap of $LIMIT"
     val until = pauseUntil(pause)
     if (height.toLong <= until) notes :+= s"the pause box's R4 is $until: payouts need HEIGHT above it"

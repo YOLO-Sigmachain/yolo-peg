@@ -316,7 +316,7 @@ object PegSignSelfTest {
         "\"assets\":[{\"tokenId\":\"" + poolNft + "\",\"amount\":1},{\"tokenId\":\"" + wyolo + "\",\"amount\":" + (SUPPLY - lockAmt - 1) + "}]")))
     line("a claim spec edited to drop one wYOLO unit from the Pool: refused (it would reach the change)", r5c.code == 1 && r5c.err.contains("reach the change"), r5c.err)
     val pool1 = r5.tx.get.outputs(0)
-    val paid: Rows = Vector((key(0), locks(0)._2))
+    val paid: Rows = Vector((paidKey(key(0), locks(0)._2), locks(0)._2))
     val c2S = claim(pool1, paid, Vector(), relayE, rst, pauseE0, hd, boxBytes(vault1), locks, proof, 0, recTree, 1000000L, E + 11, Opts(expectRefuse = true))
     line("  the builder prints the second claim only as expect=refuse", c2S.printable && c2S.spec.opts.expectRefuse, c2S.whyNot)
     val r6 = signRun(c2S, Seq(pool1, relayE, pauseE0), Seq(fundE), E + 11, fee = 2000000L)

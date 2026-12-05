@@ -22,9 +22,9 @@
   //                  recognises this box by it; this script does not check its id.
   //   tokens(1)      wYOLO. Rises by exactly the amount on a return, falls by exactly
   //                  the amount on a claim. No third token entry is allowed.
-  //   R4 AvlTree     locks already paid: the Vault's lock key (vault_v0.es keys a lock
-  //                  by blake2b256 of its 8-byte lock number) -> the Vault's row, copied
-  //                  as it stands. Only ever inserted into.
+  //   R4 AvlTree     locks already paid: blake2b256(the Vault's lock key ++ the Vault's
+  //                  row) -> the row, copied as it stands (vault_v0.es keys a lock by
+  //                  blake2b256 of its 8-byte lock number). Only ever inserted into.
   //   R5 AvlTree     returns: blake2b256(8-byte return number) -> recipient script hash
   //                  on YOLO (32 bytes) ++ amount (8 bytes). Only ever inserted into.
   //   R6 Long        the number the next return will take.
@@ -61,16 +61,30 @@
   //                8 the proof for inserting the lock into this box's R4.
   //   Checked here: the header is on the relay's best chain with DEPTH times its
   //   difficulty of work on top; the Vault box, holding VAULT_NFT at tokens(0), was in
-  //   YOLO's state at that header; the lock row is there and not yet in R4 here; its
-  //   amount is above 0; OUTPUTS(1)'s script hashes to the row's recipient and its
-  //   tokens(0) is wYOLO at exactly the amount; the window cap allows it; HEIGHT is past
-  //   the pause box's R4; R4 gains the lock; R5 and R6 unchanged.
+  //   YOLO's state at that header; the lock row is there, is exactly 40 bytes, and its
+  //   amount is within the bounds vault_v0.es puts on a lock (MIN_LOCK to half of LIMIT);
+  //   that key and row are not yet in R4 here; OUTPUTS(1)'s script hashes to the row's
+  //   recipient and its tokens(0) is wYOLO at exactly the amount; the window cap allows
+  //   it; HEIGHT is past the pause box's R4; R4 gains the lock; R5 and R6 unchanged.
   //
   // Nuance: the Vault's R4 only grows, so a lock may be proven from any buried Vault box
   // made after it, not only the latest. The successor must still hold a wYOLO entry at
   // tokens(1), and a token entry cannot hold zero, so no claim can take out the last
-  // unit. vault_v0.es caps a single lock at half of LIMIT, so every row fits as the
+  // unit. A row outside the Vault's bounds is never paid, so every row paid fits as the
   // first claim of a new window, whenever that comes.
+  //
+  // Paid records: R4 is keyed by the lock key and the row together. Within one history
+  // of YOLO a lock number has one row and is paid once. A row with the same number but
+  // other bytes can only come from another history of YOLO (a reorganisation deeper than
+  // DEPTH, or a false state buried on the relay); it is a different record and may be
+  // paid too. So a false state cannot use up the number of a later honest lock, and a
+  // row the Vault could not have written (another length, an amount out of bounds) is
+  // never paid or put into R4.
+  //
+  // Windows: a new window starts no more than SLACK blocks behind HEIGHT and not before
+  // the old start plus WINDOW, so windows never overlap. Each window pays at most LIMIT,
+  // so any WINDOW blocks in a row pay out at most twice LIMIT (the end of one window and
+  // the start of the next).
   //////////////////////////////////////////////////////////
 
   // The three NFT ids below are placeholders (all zeros). The real values must be the
@@ -90,6 +104,7 @@
   val WINDOW     = 720          // Ergo blocks in one cap window
   val SLACK      = 20L          // how far behind the current height a new window may start
   val MIN_RETURN = 1000000000L  // 1 YOLO's worth: wYOLO units match nanoYOLO one for one
+  val MIN_LOCK   = 1000000000L  // the Vault's lock minimum (vault_v0.es MIN_LOCK); keep the two equal
   // The most that may be claimed in one window: 10,044 YOLO's worth of wYOLO. It is a
   // fixed constant. vault_v0.es caps its releases at the same amount.
   val LIMIT      = 10044000000000L
@@ -149,13 +164,14 @@
     val vaultBytes = getVar[Coll[Byte]](4).get
     val vault      = Global.deserializeTo[Box](vaultBytes)
     val vaultOk    = hdr.stateRoot.get(vault.id, getVar[Coll[Byte]](5).get).get == vaultBytes && vault.tokens(0)._1 == VAULT_NFT
-    // 4. The lock is recorded in it, and has not been paid here before: inserting a key
-    //    already in R4 fails, so no lock is paid twice. The row is recipient script
-    //    hash (32) ++ amount (8), as vault_v0.es writes it.
+    // 4. The lock is recorded in it, and has not been paid here before. The row is
+    //    looked up by the lock key, and R4 is keyed by the hash of the lock key and the
+    //    row together: inserting a key already in R4 fails, so no record is paid twice.
+    //    The row is recipient script hash (32) ++ amount (8), as vault_v0.es writes it.
     val key     = getVar[Coll[Byte]](6).get
     val row     = vault.R4[AvlTree].get.get(key, getVar[Coll[Byte]](7).get).get
     val amount  = byteArrayToLong(row.slice(32, 40))
-    val newPaid = paid.insert(Coll((key, row)), getVar[Coll[Byte]](8).get).get
+    val newPaid = paid.insert(Coll((blake2b256(key ++ row), row)), getVar[Coll[Byte]](8).get).get
     // 5. Pay the recipient named in the record. The Pool gives up exactly the amount,
     //    and the payment's tokens(0) is wYOLO at exactly that amount; its ERG, any other
     //    tokens and its registers are not checked.
@@ -167,16 +183,19 @@
     //    start is kept and the amount is added.
     val outCap   = out.R7[Coll[Long]].get
     val fresh    = HEIGHT.toLong >= cap(0) + WINDOW
-    // A new window must start within SLACK blocks of now. Without that, the start could
-    // be set far in the past, every later claim would open a fresh window, and the cap
-    // would never bind.
-    val startOk  = if (fresh) outCap(0) <= HEIGHT.toLong && outCap(0) >= HEIGHT.toLong - SLACK else outCap(0) == cap(0)
+    // A new window must start within SLACK blocks of now, and not before the old window
+    // ends. Without the first, the start could be set far in the past, every later claim
+    // would open a fresh window, and the cap would never bind. Without the second, a
+    // start set back into the old window would let the next window open SLACK blocks early.
+    val startOk  = if (fresh) outCap(0) <= HEIGHT.toLong && outCap(0) >= max(HEIGHT.toLong - SLACK, cap(0) + WINDOW) else outCap(0) == cap(0)
     val used     = (if (fresh) 0L else cap(1)) + amount
     val capOk    = outCap.size == 2 && startOk && outCap(1) == used && used <= LIMIT
 
-    // The row's amount must be above zero. The paid tree gains this lock; the return
-    // tree and return counter carry over.
-    relayOk && notPaused && onBest && buried && vaultOk && payOk && capOk && amount > 0L &&
+    // The row must be exactly 40 bytes and its amount within the bounds vault_v0.es puts
+    // on a lock, so a row the Vault could not have written is never paid. The paid tree
+    // gains this lock; the return tree and return counter carry over.
+    relayOk && notPaused && onBest && buried && vaultOk && payOk && capOk &&
+      row.size == 40 && amount >= MIN_LOCK && amount <= LIMIT / 2L &&
       out.R4[AvlTree].get == newPaid && out.R5[AvlTree].get == returns && out.R6[Long].get == nextReturn
   }
 
