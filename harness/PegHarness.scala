@@ -8,7 +8,7 @@
 // Run:  scala-cli --power run --server=false --offline --main-class PegHarness RelayHarness.scala PegHarness.scala -- <dir with the .es files> <fork headers> <yolo state proofs>
 
 import org.ergoplatform._
-import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R6, R7, R8}
+import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R6, R7, R8, R9}
 import sigma.data.{CBigInt, CGroupElement, CTHRESHOLD, ProveDlog}
 import scorex.crypto.hash.Blake2b256
 import sigma.VersionContext
@@ -57,7 +57,7 @@ object PegHarness {
                   onBest: Boolean = true, inState: Boolean = true, relayToken: Boolean = true, fakeSource: Boolean = false,
                   keyOverride: Option[Array[Byte]] = None, swapToken: Boolean = false, recipientSize: Int = 32, staleBy: Int = 0,
                   pauseToken: Boolean = true, noPause: Boolean = false, swapData: Boolean = false, extraData: Boolean = false,
-                  capUsed: Option[Long] = None)
+                  capUsed: Option[Long] = None, extraReg: Regs = Map())
 
   var curHeight = 0   // the height of the transaction being built; outputs are created at it
   def outBox(isVault: Boolean, s: S, b: Bend): ErgoBoxCandidate = {
@@ -66,6 +66,7 @@ object PegHarness {
     if (b.nextDelta != 0) r = r + (R6 -> LongConstant(s.next + b.nextDelta))
     if (b.breakCap) r = r + (R7 -> LongArrayConstant(Array(s.capStart, s.capUsed + 1)))
     b.capStart.foreach(cs => r = r + (R7 -> LongArrayConstant(Array(cs, b.capUsed.getOrElse(s.capUsed)))))
+    r = r ++ b.extraReg
     val t = if (b.moveScript) otherTree else if (isVault) vaultTree else poolTree
     if (isVault) new ErgoBoxCandidate(s.held + b.heldDelta, t, ch, if (b.dropNft) tokens() else tokens(vaultNft), r)
     else new ErgoBoxCandidate(YOLO + b.valueDelta, t, ch,
@@ -362,6 +363,25 @@ object PegHarness {
       check(s"$name: $in with the output's creation height ${old + 1} blocks old", false, add(side, s0, 10 * YOLO, rec, Bend(staleBy = old + 1), height = h)._1)
       check(s"$name: $kind with the output's creation height ${old + 1} blocks old", false, payNow(side, s0, h, Bend(staleBy = old + 1)))
     }
+
+    // The successor of the Vault or the Pool may not set R8. The successor with R4 to R7 only is accepted in the section
+    // above at the same state and height: "Vault: a release with the pause box at 0", "Pool: a claim with the pause box
+    // at 0", and, with an older creation height, "Vault: lock with the output's creation height 80 blocks old (allowed)"
+    // and "Pool: return with the output's creation height 20 blocks old (allowed)".
+    // A successor with R9 set and R8 absent is not tried: registers are packed from R4 with no gap, and the box
+    // serialiser refuses a gap (shown below), so no transaction can carry such a box.
+    println("\n== No register above R7 on the successor ==")
+    for ((side, name, h, pt, _) <- sides) {
+      pauseTree = pt
+      val s0 = if (side == V) vault else pool
+      val kind = if (side == V) "release" else "claim"; val in = if (side == V) "lock" else "return"
+      check(s"$name: $in with the successor's R8 set to 1,000 bytes", false, add(side, s0, 10 * YOLO, rec, Bend(extraReg = spareBytes(R8)), height = h)._1)
+      check(s"$name: $in with the successor's R8 set to a Long", false, add(side, s0, 10 * YOLO, rec, Bend(extraReg = spareLong(R8)), height = h)._1)
+      check(s"$name: $kind with the successor's R8 set to 1,000 bytes", false, payNow(side, s0, h, Bend(extraReg = spareBytes(R8))))
+      check(s"$name: $kind with the successor's R8 set to a Long", false, payNow(side, s0, h, Bend(extraReg = spareLong(R8))))
+    }
+    val gap = new ErgoBoxCandidate(vault.held, vaultTree, Y0, tokens(vaultNft), regs(vault) ++ spareBytes(R9))
+    println(s"      a Vault successor with R9 set and R8 absent: the box serialiser refuses it: ${scala.util.Try(ErgoBoxCandidate.serializer.toBytes(gap)).isFailure}")
 
     println("\n== Burial floor (MIN_DIFF) ==")
     for ((side, name, h, pt, _) <- sides) {

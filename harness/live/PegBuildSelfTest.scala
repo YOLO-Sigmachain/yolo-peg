@@ -10,7 +10,7 @@
 //   scala-cli --power run --server=false --offline --main-class PegBuildSelfTest RelayHarness.scala PegHarness.scala live/PegBuild.scala live/PegBuildSelfTest.scala -- .. ergo-headers-fork.txt yolo-headers-run.txt yolo-state-proofs.txt
 
 import org.ergoplatform._
-import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R7, R8}
+import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R7, R8, R9}
 import scorex.crypto.hash.Blake2b256
 import sigma.VersionContext
 import sigma.ast._
@@ -188,13 +188,13 @@ object PegBuildSelfTest {
     for (f <- relayFiles) { val c = relays(f)
       fact(s"$f, no argument: the file's own tree (${c.tree.bytes.length} bytes, ${c.hash.take(12)}..)", c.asIs.exists(t => same(t, c.tree)) && !c.testOnly) }
     // The README's table: the files as they stand, every placeholder left in place (the README must show these hashes).
-    val readme = Seq("vault_v0.es" -> "28a0ac3d03c99faae2182edad8d8e91845ad5bf799366e8fafb92435fdf5572d",
-      "pool_v0.es" -> "91d98ecaa85c38b41877892fe80c109bdc1f15279a06c436ab6e9df98114d045",
-      "relay_y_v0.es" -> "3cc447f522fa747097af000ec4e60881bf69fe7c12b1db256aa832a77abbefdb",
-      "relay_y_batch_v0.es" -> "ec3a39bd340433bbc92b1fb7da6cfb18c616cef40d8b28c8b7aa3e6a99a7fa9e",
-      "relay_e_v0.es" -> "93650b0df6df2e9199d042fbb27798624afb0aabbf6a49559ec207cdd4b53fc2",
-      "relay_e_batch_v0.es" -> "fcdd7a70bfc9c74bd5ddfc071865d4e2bb3fb5e7ffdee7b2e95473684b88d6c3",
-      "relay_e_mainnet_v0.es" -> "f9462d5781061fa7c3c366ed7d4bf646ee23509717d239717b42aec33f3b0f69")
+    val readme = Seq("vault_v0.es" -> "772005e3c369a8ce879666bc1584eaf05faa7ed5d1ef72196247b36f98ff5856",
+      "pool_v0.es" -> "f2faa05cd19acdd95474e02f9b7a92c3aad188aba707cc6cfbb85af1a4f17528",
+      "relay_y_v0.es" -> "98f814536a70f32545dd2e6d563a6ad9a3588ff2f77b9959dbb2ef4934e77a6f",
+      "relay_y_batch_v0.es" -> "13744dc07771c2bece246065d05794436f77f3a59145bedc95a810d39c9eeffa",
+      "relay_e_v0.es" -> "7d787c3975d4ab1e640ad6e9ce64dbd53ddeafb83c00fae1edec86b813cd910c",
+      "relay_e_batch_v0.es" -> "c242b0a4179ca9cf08984893f0e6e66fe19aefc5cab045f50f33f13948632008",
+      "relay_e_mainnet_v0.es" -> "3680e93cc0edc4b42cecb2b1ee091c317da36e84677f783f07c708a560a21056")
     val asIsOf = Map("vault_v0.es" -> vaultC, "pool_v0.es" -> poolC) ++ relays
     for ((f, h) <- readme) fact(s"$f as it stands: the README's hash ${h.take(12)}..", asIsOf(f).asIs.exists(t => hex(Blake2b256(t.bytes)) == h))
     fact("pause_v0 as it stands, 20160L and 5040L: the README's hashes 051ff9fc.., c8effe..",
@@ -402,6 +402,17 @@ object PegBuildSelfTest {
     refused("Relay E single: 38, whose parent the relay does not hold")(relayUpdate(re, reS, Seq(y(38)), false, "ergo", E + 6, 0, 0, Opts()))
     refused("Relay E single: two headers in one transaction")(relayUpdate(re, reS, Seq(y(36), y(37)), false, "ergo", E + 6, 0, 0, Opts()))
     refused("Relay E single: chain=yolo given for a Relay E box (the chain is derived)")(relayUpdate(re, reS, Seq(y(36)), false, "yolo", E + 6, 0, 0, Opts())._1)
+    refused("Relay E single: a relay box with an R9 (registers not exactly R4 to R8)")(
+      relayUpdate(withRegs(re, Map(R9 -> ByteArrayConstant(Array[Byte](1))), "relay e with an R9"), reS, Seq(y(36)), false, "ergo", E + 6, 0, 0, Opts()))
+    // R7 written item by item (one byte constant for each byte of the tip id): the same value, so the builder reads it.
+    val reItems = withRegs(re, Map(R7 -> ConcreteCollection[SByte.type](reS.tipId.toIndexedSeq.map(b => ByteConstant(b): Value[SByte.type]), SByte)), "relay e, R7 item by item")
+    val reItemsB = built("Relay E single: 36 from a relay box whose R7 holds the tip id item by item", true)(
+      relayUpdate(reItems, reS, Seq(y(36)), false, "ergo", E + 6, 0, 0, Opts())._1)
+    val reHonestB = relayUpdate(re, reS, Seq(y(36)), false, "ergo", E + 6, 0, 0, Opts())._1
+    fact(s"  the box is ${boxBytes(reItems).length - boxBytes(re).length} bytes longer (${boxBytes(re).length} to ${boxBytes(reItems).length}); " +
+      "the successor's R7 is a constant, its registers those built from the plain box",
+      reItemsB.spec.outs(0).additionalRegisters(R7).isInstanceOf[Constant[_]] &&
+        regsJson(reItemsB.spec.outs(0).additionalRegisters) == regsJson(reHonestB.spec.outs(0).additionalRegisters))
     val cli = Try(run("relay-update", Map("self" -> hex(boxBytes(re)), "chain" -> "ergo", "kind" -> "single", "headers" -> args(2),
       "start" -> hex(y(30).id), "done" -> (31 to 35).map(h => hex(y(h).id)).mkString(","), "next" -> hex(y(36).id), "height" -> (E + 6).toString)))
     fact("relay-update by the command line path, state rebuilt from start + done", cli match { case Success(Right(b)) => b.printable && b.accepted && rt(b); case _ => false })
@@ -694,13 +705,29 @@ object PegBuildSelfTest {
     println("\n== Window cap on each side ==")
     doLock(5022 * COIN, Y + 20); doLock(5022 * COIN, Y + 21); doLock(COIN, Y + 22); doLock(7 * COIN, Y + 23)   // locks 2 to 5
     doReturn(5022 * COIN, E + 20); doReturn(5022 * COIN, E + 21); doReturn(COIN, E + 22)                       // returns 2 to 4
+    // R7 written item by item (one Long constant for each of the pair): the same value, so the builder reads it.
+    def itemsR7(b: ErgoBox, tag: String): ErgoBox = { val (cs, cu) = capOf(b)
+      withRegs(b, Map(R7 -> ConcreteCollection[SLong.type](Seq(LongConstant(cs): Value[SLong.type], LongConstant(cu)), SLong)), tag) }
+    for ((name, plain, items, mk) <- Seq[(String, ErgoBox, ErgoBox, ErgoBox => Built)](
+        ("lock 6 from a Vault box", vault, itemsR7(vault, "vault, R7 item by item"), b => lock(b, locks, vPaid, COIN, recTree, Y + 24, Opts(), peersY)),
+        ("return 5 from a Pool box", pool, itemsR7(pool, "pool, R7 item by item"), b => returnTo(b, returns, pPaid, COIN, recTree, E + 23, Opts(), peersE)))) {
+      val b = built(s"$name whose R7 holds the pair item by item", true)(mk(items))
+      fact(s"  the box is ${boxBytes(items).length - boxBytes(plain).length} bytes longer (${boxBytes(plain).length} to ${boxBytes(items).length}); " +
+        "the successor's R7 is a constant, its registers those built from the plain box",
+        b.spec.outs(0).additionalRegisters(R7).isInstanceOf[Constant[_]] &&
+          regsJson(b.spec.outs(0).additionalRegisters) == regsJson(mk(plain).spec.outs(0).additionalRegisters))
+    }
     val eW = E + 1000   // a new Pool window: the last opened at E + 10
+    refused("claim against a Pool box with an R8 (registers not exactly R4 to R7)")(
+      claimSpec(2, eW, Opts(), self = Some(withRegs(pool, Map(R8 -> ByteArrayConstant(Array[Byte](1))), "pool with an R8"))))
     doClaim(s"claim lock 2 (5,022) at $eW, a new window", 2, eW, true)
     doClaim("claim lock 3 (5,022): 10,044 in the window, the cap", 3, eW + 1, true)
     because(doClaim("claim lock 4 (1 YOLO): over the cap (expect=refuse)", 4, eW + 2, false), "window cap")
     built("  control: the same claim against the Pool box with nothing used in its window", true)(
       claimSpec(4, eW + 2, Opts(), self = Some(withRegs(pool, Map(R7 -> LongArrayConstant(Array(eW.toLong, 0L))), "pool, window unused"))))
     val yW = Y + 3000   // a new Vault window: the last opened at Y + 11
+    refused("release against a Vault box with an R8 (registers not exactly R4 to R7)")(
+      releaseSpec(2, yW, Opts(), self = Some(withRegs(vault, Map(R8 -> ByteArrayConstant(Array[Byte](1))), "vault with an R8"))))
     doRelease(s"release return 2 (5,022) at $yW, a new window", 2, yW, true)
     doRelease("release return 3 (5,022): 10,044 in the window, the cap", 3, yW + 1, true)
     because(doRelease("release return 4 (1 YOLO): over the cap (expect=refuse)", 4, yW + 2, false), "window cap")

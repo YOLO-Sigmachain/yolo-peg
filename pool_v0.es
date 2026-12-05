@@ -30,11 +30,13 @@
   //   R6 Long        the number the next return will take.
   //   R7 Coll[Long]  claim cap: (Ergo height the current window started, amount paid
   //                  out in that window).
+  //   R8 and above   must stay empty, so nobody can enlarge the box and with it the
+  //                  rent it owes.
   //
   // Every path: OUTPUTS(0) is this box's successor, at the same script, with exactly two
-  // tokens (the same NFT entry, then wYOLO), value no lower, and a creation height no
-  // more than 20 blocks behind HEIGHT. Context variable 0 is the action byte: 0 is a
-  // return, and any other value is taken as a claim.
+  // tokens (the same NFT entry, then wYOLO), value no lower, a creation height no more
+  // than 20 blocks behind HEIGHT, and no register above R7. Context variable 0 is the
+  // action byte: 0 is a return, and any other value is taken as a claim.
   //
   // Return, action 0 (no signature):
   //   inputs       this box, plus whatever supplies the wYOLO and the fee.
@@ -120,10 +122,12 @@
 
   // The box stays itself on every path: same script, the same NFT entry, wYOLO still at
   // tokens(1) and nothing else, ERG not reduced. The creation height must be recent,
-  // so every use restarts the storage-rent clock.
+  // so every use restarts the storage-rent clock. R8 must be empty, and so R9 (registers
+  // leave no gap): no register above R7 may be set, so nobody can enlarge the box.
   val selfOk = out.propositionBytes == SELF.propositionBytes && out.tokens.size == 2 &&
                out.tokens(0) == SELF.tokens(0) && out.tokens(1)._1 == SELF.tokens(1)._1 && out.value >= SELF.value &&
-               out.creationInfo._1 >= HEIGHT - 20
+               out.creationInfo._1 >= HEIGHT - 20 &&
+               out.R8[Coll[Byte]].isEmpty
 
   val ok = if (action == 0) {
     // The returned amount is whatever wYOLO the successor holds beyond this box's.

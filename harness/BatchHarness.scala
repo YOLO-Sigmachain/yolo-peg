@@ -13,7 +13,7 @@
 //      <ergo fork> <ergo boundary> <yolo boundary> <ergo run of 51+> <yolo run of 51+> <yolo N-step: a second test chain, TEST-ONLY relay>
 
 import org.ergoplatform._
-import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R6, R7, R8}
+import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R6, R7, R8, R9}
 import scorex.crypto.authds.{ADKey, ADValue}
 import scorex.crypto.authds.avltree.batch.Insert
 import scorex.crypto.hash.Blake2b256
@@ -32,7 +32,8 @@ object BatchHarness {
   case class BB(output: (State, State) => State = (_, h) => h, outTree: ErgoTree => ErgoTree = t => t,
                 workDelta: Int => BigInt = _ => BigInt(0), digestLie: Int = -1, keepAll: Boolean = false,
                 selfValue: Long = 1000000000L, outValueDelta: Long = 0L, outHeight: Int = 1000,
-                workBytes: (Int, Array[Byte]) => Array[Byte] = (_, w) => w)   // header i's work bytes, from its toByteArray
+                workBytes: (Int, Array[Byte]) => Array[Byte] = (_, w) => w,   // header i's work bytes, from its toByteArray
+                outExtra: Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]] = Map())   // registers added to the output
   case class Sub(r: Result, after: State, vars: Map[Byte, EvaluatedValue[_ <: SType]], self: ErgoBox, out: ErgoBoxCandidate)
 
   val P2PK_TREE: ErgoTree = ErgoTree.fromSigmaBoolean(ProveDlog(DLogProverInput(BigInt(12345).bigInteger).publicImage.value))
@@ -68,7 +69,7 @@ object BatchHarness {
     val claimed = b.output(st, honest)
     // A batch that repeats a header has no honest successor state; the output then repeats the old registers.
     val buildable = scala.util.Try(claimed.registers).isSuccess
-    val outRegs = (if (buildable) claimed.registers else st.registers) + (R5 -> AvlTreeConstant(RelayHarness.tree(if (b.keepAll) prover(st.allEntries).digest else all.digest)))
+    val outRegs = ((if (buildable) claimed.registers else st.registers) + (R5 -> AvlTreeConstant(RelayHarness.tree(if (b.keepAll) prover(st.allEntries).digest else all.digest)))) ++ b.outExtra
     val out = new ErgoBoxCandidate(b.selfValue + b.outValueDelta, b.outTree(tree), b.outHeight, tokens(relayNft), outRegs)
     val cc = { (xs: Seq[Array[Byte]]) => Constant[SType](Colls.fromArray(xs.map(x => Colls.fromArray(x)).toArray).asInstanceOf[SType#WrappedType], SCollection(SCollection(SByte))) }
     val vars = Map[Byte, EvaluatedValue[_ <: SType]](
@@ -211,6 +212,14 @@ object BatchHarness {
     check("header 2 of 2 with its miner key 0x00 ++ 32 bytes (same work)", false, submitBatch(ry, s0, Seq(e1, pk00)).r)
     check("  same batch, TEST ONLY relay without the serialisation check", true, submitBatch(noSerY, s0, Seq(e1, pk00)).r)
 
+    println("\n== Relay Y batch: no register above R8 on the output ==")
+    // The output with R4 to R8 only is accepted above: "real headers 1924817, 1924818: their own serialisation, version
+    // 4" (tip moves) and "batch of 1: side branch of equal work, tip stays".
+    check("tip moves, output's R9 set to 1,000 bytes", false, submitBatch(ry, s0, Seq(e1, e2), BB(outExtra = spareBytes(R9))).r)
+    check("tip moves, output's R9 set to a Long", false, submitBatch(ry, s0, Seq(e1, e2), BB(outExtra = spareLong(R9))).r)
+    check("side branch, tip stays, output's R9 set to 1,000 bytes", false, submitBatch(ry, beforeSide, Seq(f(1924818)), BB(outExtra = spareBytes(R9))).r)
+    check("side branch, tip stays, output's R9 set to a Long", false, submitBatch(ry, beforeSide, Seq(f(1924818)), BB(outExtra = spareLong(R9))).r)
+
     println("\n== Relay E batch: real YOLO headers ==")
     val y = ybnd
     check(s"batch of ${y.size - 1} across the real change at ${y.find(h => h.height % 64 == 1).get.height}", true, submitBatch(re, startAt(y.head), y.tail).r)
@@ -273,6 +282,14 @@ object BatchHarness {
     check("  same header, TEST ONLY relay without the version check", true, submitBatch(compile(withoutCheck(srcEb, "h.version >= 2.toByte")), s122, Seq(v1)).r)
     check("header 123 with its size byte set to 1, mined again over the raw bytes", false, submitBatch(re, s122, Seq(sz1)).r)
     check("  same header, TEST ONLY relay without the serialisation check", true, submitBatch(compile(withoutCheck(srcEb, "Global.serialize(h) == hb")), s122, Seq(sz1)).r)
+
+    println("\n== Relay E batch: no register above R8 on the output ==")
+    // The output with R4 to R8 only is accepted above: "real headers 123, 124: their own serialisation, version 4" (tip
+    // moves) and "Relay E batch: first parent 1,000,000 below the tip" (tip stays).
+    check("tip moves, output's R9 set to 1,000 bytes", false, submitBatch(re, s122, Seq(y1, y2), BB(outExtra = spareBytes(R9))).r)
+    check("tip moves, output's R9 set to a Long", false, submitBatch(re, s122, Seq(y1, y2), BB(outExtra = spareLong(R9))).r)
+    check("tip stays (tip far ahead), output's R9 set to 1,000 bytes", false, submitBatch(re, ydeep(1000000), Seq(y1, y2), BB(outExtra = spareBytes(R9))).r)
+    check("tip stays (tip far ahead), output's R9 set to a Long", false, submitBatch(re, ydeep(1000000), Seq(y1, y2), BB(outExtra = spareLong(R9))).r)
 
     // A change of the table size N, on real headers of a second YOLO test chain mined with POW_OFFSET 1,587,197, where
     // N goes from entry 19 to entry 20 at height 96. Every relay marked "test relay" is a TEST-ONLY variant compiled

@@ -1,6 +1,7 @@
 // Harness for the Relay E stand-in (relay_e_v0.es): real YOLO headers from the private test chain.
 // The last section uses headers of a second test chain mined with another POW_OFFSET, through TEST-ONLY relays.
 // Run: scala-cli ... --main-class RelayEHarness RelayHarness.scala PegHarness.scala RelayEHarness.scala -- <dir> <yolo headers> <ergo headers> <yolo N-step headers>
+import org.ergoplatform.ErgoBox.R9
 import sigma.VersionContext
 import sigma.util.NBitsUtils
 import scala.io.Source
@@ -59,6 +60,18 @@ object RelayEHarness {
     check("a box made below the floor cannot be advanced", false, submit(relayM, s0, h1, Bend(selfValue = FLOOR - 1))._1)
     check("  until it is topped up to the floor in the same transaction", true, submit(relayM, s0, h1, Bend(selfValue = FLOOR - 1, outValueDelta = 1L))._1)
     check("bad work: nonce changed by one bit", false, submit(relayM, s0, rebuilt(h1, bs => { bs(bs.length - 1) = (bs(bs.length - 1) ^ 1).toByte; bs }))._1)
+
+    // No register above R8 on the output. The output with R4 to R8 only is accepted above: on relay_e_v0, "extend (123,
+    // ...)" (tip moves) and "parent 1,000,000 below the tip (no limit)" (tip stays); on relay_e_mainnet_v0, "extend the
+    // tip, value kept" (tip moves) and, tip staying, the control below.
+    for ((name, rel, bend) <- Seq(("relay_e_v0", relayE, Bend()), ("relay_e_mainnet_v0", relayM, Bend(selfValue = FLOOR)))) {
+      println(s"\n== $name: no register above R8 on the output ==")
+      check("tip moves, output's R9 set to 1,000 bytes", false, submit(rel, s0, h1, bend.copy(outExtra = spareBytes(R9)))._1)
+      check("tip moves, output's R9 set to a Long", false, submit(rel, s0, h1, bend.copy(outExtra = spareLong(R9)))._1)
+      check("tip stays (tip far ahead), output's R9 set to 1,000 bytes", false, submit(rel, deepE(1000000), h1, bend.copy(outExtra = spareBytes(R9)))._1)
+      check("tip stays (tip far ahead), output's R9 set to a Long", false, submit(rel, deepE(1000000), h1, bend.copy(outExtra = spareLong(R9)))._1)
+      if (rel eq relayM) check("  control: tip stays, output with R4 to R8 only", true, submit(rel, deepE(1000000), h1, bend)._1)
+    }
 
     // ---------- the three header rules: work bytes, decoded difficulty, canonical header bytes ----------
     // Headers below are made from the real 122 to 130 of this file and mined again (RelayHarness.mineYolo, starting at

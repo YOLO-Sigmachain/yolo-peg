@@ -34,6 +34,8 @@
   //   R7 Coll[Byte]  the tip's header id.
   //   R8 BigInt      the tip's cumulative work, the sum of difficulties along its
   //                  chain. vault_v0.es reads it as the tip's work.
+  //   R9             must stay empty, so nobody can enlarge the box and with it the
+  //                  rent it owes.
   //
   // Add headers (no signature; the only way to spend this box):
   //   inputs       this box, plus whatever pays the fee.
@@ -58,7 +60,7 @@
   //   work's toBytes) and digest right; R5 gains exactly the N rows; R4 and R6 to R8
   //   move to the last header if its work beats R8, else stay as they are; same script
   //   and tokens, value down by at most the reward, creation height within FRESH blocks
-  //   of now.
+  //   of now, no register above R8.
   //
   // Nuance: a batch that does not beat the tip is still recorded in R5, so a competing
   // branch can be built up over several transactions until it overtakes. The old
@@ -171,10 +173,12 @@
   // The box stays itself: same script, same tokens. Its value may drop by one REWARD,
   // only when the tip moves, the last header's difficulty is at least MIN_DIFF and the
   // value stays at or above FLOOR. The creation height
-  // must be recent, so every update restarts the storage-rent clock.
+  // must be recent, so every update restarts the storage-rent clock. R9 must be empty: no
+  // register above R8 may be set, so nobody can enlarge the box and with it the rent it owes.
   val reward = if (moved && Global.decodeNbits(last.nBits) >= MIN_DIFF && SELF.value - REWARD >= FLOOR) REWARD else 0L
   val selfOk = out.propositionBytes == SELF.propositionBytes && out.tokens == SELF.tokens &&
-               out.value >= SELF.value - reward && out.creationInfo._1 >= HEIGHT - FRESH
+               out.value >= SELF.value - reward && out.creationInfo._1 >= HEIGHT - FRESH &&
+               out.R9[Coll[Byte]].isEmpty
 
   sigmaProp(startOk && eachOk && recordOk && tipOk && selfOk)
 }

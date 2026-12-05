@@ -1,24 +1,25 @@
 Generated on 5 December 2026 from the contracts as they stand after the review fixes: canonical work bytes, the decoded
 difficulty inside a period and canonical header bytes in the five relays; paid records keyed by number and row, row
-size and amount bounds, and no backdated cap window in the Vault and the Pool.
+size and amount bounds, and no backdated cap window in the Vault and the Pool; no register above R7 on a Vault or Pool
+successor, or above R8 on a relay successor.
 Sigma 6.0.7 interpreter, no chain. Each harness file's first lines give its run command.
 
 ==============================================================================
 Relay Y and the reading side: harness cases
 ==============================================================================
 
-relay_y_v0 tree: 588 bytes
+relay_y_v0 tree: 596 bytes
 
 == Relay Y: a real fork, in the order a relay could see it ==
-PASS | accept | extend the tip (1924817)                                           | cost    499 | true 
-PASS | accept | extend the tip with the block that later lost (1924818 orphan)     | cost    508 | true 
-PASS | accept | add a side branch of equal work (1924818 main), tip stays          | cost    514 | true 
+PASS | accept | extend the tip (1924817)                                           | cost    509 | true 
+PASS | accept | extend the tip with the block that later lost (1924818 orphan)     | cost    518 | true 
+PASS | accept | add a side branch of equal work (1924818 main), tip stays          | cost    524 | true 
 PASS | reject |   same, but the output claims the tip moved                        | cost    432 | script is false 
-PASS | accept | switch to the heavier branch (1924819 main)                        | cost    512 | true 
+PASS | accept | switch to the heavier branch (1924819 main)                        | cost    522 | true 
 PASS | reject |   same, but the output keeps the old tip                           | cost    436 | script is false 
-PASS | accept | add the second real orphan (1924819 orphan), tip stays             | cost    518 | true 
-PASS | accept | extend (1924820)                                                   | cost    513 | true 
-PASS | accept | extend (1924821)                                                   | cost    519 | true 
+PASS | accept | add the second real orphan (1924819 orphan), tip stays             | cost    528 | true 
+PASS | accept | extend (1924820)                                                   | cost    523 | true 
+PASS | accept | extend (1924821)                                                   | cost    529 | true 
       best-chain tree after the switch holds exactly the six main-chain headers: yes
 
 == Relay Y: things that must be refused ==
@@ -26,69 +27,75 @@ PASS | reject | bad work: nonce changed by one bit                              
 PASS | reject | bad work: timestamp changed by one bit                             | cost    275 | script is false 
 PASS | reject | unknown parent (1924818 when the relay holds only 1924816)         | cost     -1 | error: NoSuchElementException None.get 
 PASS | reject | the same header submitted twice                                    | cost     -1 | error: NoSuchElementException None.get 
-PASS | reject | output moved to another script                                     | cost    458 | script is false 
-PASS | reject | output drops the relay token                                       | cost    466 | script is false 
-PASS | reject | output value reduced by 1                                          | cost    490 | script is false 
-PASS | accept | output value raised by 1 (allowed)                                 | cost    499 | true 
+PASS | reject | output moved to another script                                     | cost    460 | script is false 
+PASS | reject | output drops the relay token                                       | cost    468 | script is false 
+PASS | reject | output value reduced by 1                                          | cost    492 | script is false 
+PASS | accept | output value raised by 1 (allowed)                                 | cost    509 | true 
 PASS | reject | claimed cumulative work one too high                               | cost    353 | script is false 
 PASS | reject | parent chain tree swapped for another tree                         | cost     -1 | error: NoSuchElementException None.get 
 PASS | reject | all-headers tree on the output left unchanged                      | cost    408 | script is false 
 
 == Relay Y: reward for moving the tip, and the rent clock ==
-PASS | accept | tip moves, box holds 2 YOLO: relayer takes the reward              | cost    499 | true 
-PASS | reject |   takes one nano more than the reward                              | cost    490 | script is false 
-PASS | accept | box holds exactly floor + reward: reward allowed                   | cost    499 | true 
-PASS | reject | box holds one nano less than floor + reward: no reward             | cost    490 | script is false 
-PASS | accept |   same box, header accepted without a reward                       | cost    499 | true 
-PASS | reject | side branch (tip does not move) taking the reward                  | cost    505 | script is false 
-PASS | accept | output creation height 80 blocks old (allowed)                     | cost    499 | true 
-PASS | reject | output creation height 81 blocks old                               | cost    499 | script is false 
+PASS | accept | tip moves, box holds 2 YOLO: relayer takes the reward              | cost    509 | true 
+PASS | reject |   takes one nano more than the reward                              | cost    492 | script is false 
+PASS | accept | box holds exactly floor + reward: reward allowed                   | cost    509 | true 
+PASS | reject | box holds one nano less than floor + reward: no reward             | cost    492 | script is false 
+PASS | accept |   same box, header accepted without a reward                       | cost    509 | true 
+PASS | reject | side branch (tip does not move) taking the reward                  | cost    507 | script is false 
+PASS | accept | output creation height 80 blocks old (allowed)                     | cost    509 | true 
+PASS | reject | output creation height 81 blocks old                               | cost    501 | script is false 
+
+== Relay Y: no register above R8 on the output ==
+PASS | reject | tip moves, output's R9 set to 1,000 bytes                          | cost    509 | script is false 
+PASS | reject | tip moves, output's R9 set to a Long                               | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
+PASS | reject | side branch, tip stays, output's R9 set to 1,000 bytes             | cost    524 | script is false 
+PASS | reject | side branch, tip stays, output's R9 set to a Long                  | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
 
 == Relay Y: how far below the tip a parent may be ==
-PASS | accept | parent 720 below the tip (side branch, tip stays)                  | cost    505 | true 
-PASS | accept | parent 721 below the tip (no limit: a deep fork can still be answered) | cost    505 | true 
-PASS | accept | parent 1,000,000 below the tip                                     | cost    505 | true 
+PASS | accept | parent 720 below the tip (side branch, tip stays)                  | cost    515 | true 
+PASS | accept | parent 721 below the tip (no limit: a deep fork can still be answered) | cost    515 | true 
+PASS | accept | parent 1,000,000 below the tip                                     | cost    515 | true 
 
 == Relay Y: no reward for a header below MIN_DIFF ==
-PASS | accept | MIN_DIFF equal to the header's difficulty: reward paid             | cost    499 | true 
-PASS | reject | MIN_DIFF one above the header's difficulty: reward refused         | cost    484 | script is false 
-PASS | accept |   same header without the reward: still accepted                   | cost    494 | true 
+PASS | accept | MIN_DIFF equal to the header's difficulty: reward paid             | cost    509 | true 
+PASS | reject | MIN_DIFF one above the header's difficulty: reward refused         | cost    486 | script is false 
+PASS | accept |   same header without the reward: still accepted                   | cost    504 | true 
 
 == Relay Y: difficulty rule, real headers across a real change ==
-PASS | accept | extend (1924989, nBits 104330148)                                  | cost    501 | true 
-PASS | accept | extend (1924990, nBits 104330148)                                  | cost    504 | true 
-PASS | accept | extend (1924991, nBits 104330148)                                  | cost    508 | true 
-PASS | accept | extend (1924992, nBits 104330148)                                  | cost    511 | true 
-PASS | accept | extend (1924993, nBits 104828232)  <- difficulty changes here for real | cost    538 | true 
-PASS | accept | extend (1924994, nBits 104828232)                                  | cost    513 | true 
-PASS | accept | extend (1924995, nBits 104828232)                                  | cost    513 | true 
-PASS | accept | extend (1924996, nBits 104828232)                                  | cost    518 | true 
+PASS | accept | extend (1924989, nBits 104330148)                                  | cost    511 | true 
+PASS | accept | extend (1924990, nBits 104330148)                                  | cost    514 | true 
+PASS | accept | extend (1924991, nBits 104330148)                                  | cost    518 | true 
+PASS | accept | extend (1924992, nBits 104330148)                                  | cost    521 | true 
+PASS | accept | extend (1924993, nBits 104828232)  <- difficulty changes here for real | cost    548 | true 
+PASS | accept | extend (1924994, nBits 104828232)                                  | cost    523 | true 
+PASS | accept | extend (1924995, nBits 104828232)                                  | cost    523 | true 
+PASS | accept | extend (1924996, nBits 104828232)                                  | cost    528 | true 
 
 == Relay Y: difficulty rule, refusals ==
 PASS | reject | inside an epoch, parent recorded with a different difficulty       | cost    318 | script is false 
-PASS | accept | at the boundary, up by 1.4978x                                     | cost    526 | true 
+PASS | accept | at the boundary, up by 1.4978x                                     | cost    536 | true 
 PASS | reject | at the boundary, up by 1.5023x                                     | cost    328 | script is false 
-PASS | accept | at the boundary, down to 0.5005x                                   | cost    526 | true 
+PASS | accept | at the boundary, down to 0.5005x                                   | cost    536 | true 
 PASS | reject | at the boundary, down to 0.4995x                                   | cost    343 | script is false 
 PASS | reject | inside an epoch, parent recorded one mantissa step above (nBits + 1) | cost    318 | script is false 
       TEST ONLY relay without the proof-of-work check; n0 = 0x06377300, alt = 0x07003773, both 60967060766720
-PASS | accept | TEST ONLY: parent recorded under n0, child carrying alt (same difficulty) | cost    428 | true 
-PASS | accept | TEST ONLY: parent recorded under alt, child carrying n0            | cost    428 | true 
+PASS | accept | TEST ONLY: parent recorded under n0, child carrying alt (same difficulty) | cost    438 | true 
+PASS | accept | TEST ONLY: parent recorded under alt, child carrying n0            | cost    438 | true 
 PASS | reject | TEST ONLY control: parent recorded under n0 + 0x100 (another difficulty) | cost    247 | script is false 
 
 == Relay Y: the cumulative work bytes must be the work's toBytes ==
 PASS | reject | work bytes zero-padded to 65,500 bytes (canonical: 6)              | cost    352 | script is false 
 PASS | reject | work bytes with one extra leading 0x00                             | cost    352 | script is false 
-PASS | accept | work bytes exactly the work's toBytes                              | cost    499 | true 
-PASS | accept |   after that row, its child (1924818) is accepted                  | cost    506 | true 
+PASS | accept | work bytes exactly the work's toBytes                              | cost    509 | true 
+PASS | accept |   after that row, its child (1924818) is accepted                  | cost    516 | true 
 
 == Relay Y: the header bytes must be its own serialisation, version 2 or more ==
-PASS | accept | real header 1924817: its own serialisation, version 4              | cost    499 | true 
+PASS | accept | real header 1924817: its own serialisation, version 4              | cost    509 | true 
       size byte set to 1: same proof of work true, another id true, serialises back to itself false
 PASS | reject | ignored size byte set to 1 (same proof of work, another id)        | cost    306 | script is false 
-PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    472 | true 
+PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    482 | true 
 PASS | reject | miner key 0x00 ++ 32 bytes, read as the point at infinity (same work) | cost    306 | script is false 
-PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    470 | true 
+PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    480 | true 
 
 == Reading side ==
 relay_read_v0 tree: 271 bytes
@@ -113,167 +120,178 @@ PASS | reject | one box's bytes with another box's proof                        
 PASS | reject | real proof, box bytes with the amount changed                      | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(127,121,122,-121,-25 
 PASS | reject | real proof against a header with a different state root            | cost     -1 | error: InterpreterException Tree proof is incorrect CAvlTree(AvlTreeData(Coll(126,121,122,-121,-25 
 
-TOTAL: 77 passed, 0 failed
+TOTAL: 81 passed, 0 failed
 
 
 ==============================================================================
 Vault, Pool and pause box: harness cases
 ==============================================================================
 
-vault_v0 tree: 891 bytes; pool_v0 tree: 981 bytes; pause_v0 tree: 271 bytes
+vault_v0 tree: 899 bytes; pool_v0 tree: 989 bytes; pause_v0 tree: 271 bytes
 
 == Vault: lock ==
-PASS | accept | lock 5,022 YOLO (the most allowed: half the cap)                   | cost    181 | true 
-PASS | accept | lock 3,000 YOLO                                                    | cost    181 | true 
-PASS | accept | lock 5,022 YOLO                                                    | cost    184 | true 
-PASS | reject | lock one nano over half the cap                                    | cost    101 | script is false 
-PASS | accept | lock 5,022 in year two (the cap does not fall with the reward)     | cost    184 | true 
-PASS | accept | lock 5,022 in year eight                                           | cost    184 | true 
-PASS | reject | lock one nano over half the cap in year eight                      | cost    101 | script is false 
-PASS | accept | lock with a stray data input (none is read)                        | cost    184 | true 
-PASS | accept | lock exactly 1 YOLO (the minimum)                                  | cost    184 | true 
-PASS | reject | lock below the minimum                                             | cost     98 | script is false 
-PASS | reject | record more than was paid in                                       | cost    157 | script is false 
-PASS | reject | record less than was paid in                                       | cost    157 | script is false 
-PASS | reject | lock number not advanced                                           | cost    175 | script is false 
-PASS | reject | lock touches the paid-returns registry                             | cost    165 | script is false 
-PASS | reject | lock touches the cap state                                         | cost    184 | script is false 
-PASS | reject | lock moves the Vault to another script                             | cost     52 | script is false 
-PASS | reject | lock drops the Vault NFT                                           | cost     60 | script is false 
-PASS | reject | recipient hash of the wrong length                                 | cost    103 | script is false 
+PASS | accept | lock 5,022 YOLO (the most allowed: half the cap)                   | cost    191 | true 
+PASS | accept | lock 3,000 YOLO                                                    | cost    191 | true 
+PASS | accept | lock 5,022 YOLO                                                    | cost    194 | true 
+PASS | reject | lock one nano over half the cap                                    | cost    111 | script is false 
+PASS | accept | lock 5,022 in year two (the cap does not fall with the reward)     | cost    194 | true 
+PASS | accept | lock 5,022 in year eight                                           | cost    194 | true 
+PASS | reject | lock one nano over half the cap in year eight                      | cost    111 | script is false 
+PASS | accept | lock with a stray data input (none is read)                        | cost    194 | true 
+PASS | accept | lock exactly 1 YOLO (the minimum)                                  | cost    194 | true 
+PASS | reject | lock below the minimum                                             | cost    108 | script is false 
+PASS | reject | record more than was paid in                                       | cost    168 | script is false 
+PASS | reject | record less than was paid in                                       | cost    168 | script is false 
+PASS | reject | lock number not advanced                                           | cost    185 | script is false 
+PASS | reject | lock touches the paid-returns registry                             | cost    176 | script is false 
+PASS | reject | lock touches the cap state                                         | cost    194 | script is false 
+PASS | reject | lock moves the Vault to another script                             | cost     54 | script is false 
+PASS | reject | lock drops the Vault NFT                                           | cost     63 | script is false 
+PASS | reject | recipient hash of the wrong length                                 | cost    113 | script is false 
 
 == Pool: claim (going out, YOLO to Ergo) ==
-PASS | reject | claim with the wYOLO sent to another script                        | cost    623 | script is false 
-PASS | reject | claim paying one unit too many                                     | cost    639 | script is false 
-PASS | reject | claim paying one unit too few                                      | cost    639 | script is false 
-PASS | reject | claim taking one extra unit out of the Pool                        | cost    642 | script is false 
-PASS | reject | claim with work one unit short of 720 blocks                       | cost    527 | script is false 
-PASS | reject | claim at a header not on the relay's best chain                    | cost    500 | script is false 
-PASS | reject | claim with a data input that is not Relay E                        | cost    435 | script is false 
+PASS | reject | claim with the wYOLO sent to another script                        | cost    636 | script is false 
+PASS | reject | claim paying one unit too many                                     | cost    652 | script is false 
+PASS | reject | claim paying one unit too few                                      | cost    652 | script is false 
+PASS | reject | claim taking one extra unit out of the Pool                        | cost    655 | script is false 
+PASS | reject | claim with work one unit short of 720 blocks                       | cost    537 | script is false 
+PASS | reject | claim at a header not on the relay's best chain                    | cost    510 | script is false 
+PASS | reject | claim with a data input that is not Relay E                        | cost    445 | script is false 
 PASS | reject | claim with no pause box among the data inputs                      | cost     -1 | error: ArrayIndexOutOfBoundsException Index 1 out of bounds for length 1 
-PASS | reject | claim with a second data input that is not the pause box           | cost    445 | script is false 
+PASS | reject | claim with a second data input that is not the pause box           | cost    455 | script is false 
 PASS | reject | claim with the relay and the pause box in the wrong order          | cost     -1 | error: NoSuchElementException None.get 
 PASS | reject | claim against a Vault box that is not in the state                 | cost     -1 | error: NoSuchElementException None.get 
-PASS | reject | claim against a look-alike box without the Vault NFT               | cost    493 | script is false 
+PASS | reject | claim against a look-alike box without the Vault NFT               | cost    503 | script is false 
 PASS | reject | claim of a lock number that does not exist                         | cost     -1 | error: NoSuchElementException None.get 
-PASS | reject | claim that also changes the returns tree                           | cost    737 | script is false 
-PASS | reject | claim that changes the return number                               | cost    745 | script is false 
-PASS | reject | claim moves the Pool to another script                             | cost     75 | script is false 
+PASS | reject | claim that also changes the returns tree                           | cost    750 | script is false 
+PASS | reject | claim that changes the return number                               | cost    758 | script is false 
+PASS | reject | claim moves the Pool to another script                             | cost     77 | script is false 
 PASS | reject | claim drops the Pool NFT                                           | cost     -1 | error: ArrayIndexOutOfBoundsException  
-PASS | reject | claim swaps the Pool's token for another                           | cost     94 | script is false 
-PASS | reject | claim reduces the Pool's ERG                                       | cost     99 | script is false 
-PASS | reject | claim starts its cap window 21 blocks in the past                  | cost    667 | script is false 
-PASS | accept | claim lock 0: 5,022 wYOLO                                          | cost    745 | true 
+PASS | reject | claim swaps the Pool's token for another                           | cost     96 | script is false 
+PASS | reject | claim reduces the Pool's ERG                                       | cost    101 | script is false 
+PASS | reject | claim starts its cap window 21 blocks in the past                  | cost    680 | script is false 
+PASS | accept | claim lock 0: 5,022 wYOLO                                          | cost    758 | true 
 PASS | reject | claim lock 0 a second time                                         | cost     -1 | error: NoSuchElementException None.get 
-PASS | accept | claim lock 1 (3,000) with the relay in YOLO's year two: the cap is still 10,044 | cost    738 | true 
-PASS | accept | claim lock 2 (5,022) in the same window: exactly 10,044            | cost    738 | true 
-PASS | reject | claim lock 1 (3,000) in the same window: 13,044 is over the 10,044 cap | cost    667 | script is false 
-PASS | reject | claim lock 1 on the last block of the window                       | cost    667 | script is false 
-PASS | reject | after 5 idle days: window start set in the past, to take a missed day's cap | cost    667 | script is false 
-PASS | accept | claim lock 1 on the first block of the next window                 | cost    748 | true 
+PASS | accept | claim lock 1 (3,000) with the relay in YOLO's year two: the cap is still 10,044 | cost    751 | true 
+PASS | accept | claim lock 2 (5,022) in the same window: exactly 10,044            | cost    751 | true 
+PASS | reject | claim lock 1 (3,000) in the same window: 13,044 is over the 10,044 cap | cost    680 | script is false 
+PASS | reject | claim lock 1 on the last block of the window                       | cost    680 | script is false 
+PASS | reject | after 5 idle days: window start set in the past, to take a missed day's cap | cost    680 | script is false 
+PASS | accept | claim lock 1 on the first block of the next window                 | cost    761 | true 
 PASS | reject | claim lock 2 again in a fresh window, where the cap would allow it | cost     -1 | error: NoSuchElementException None.get 
 PASS | reject | claim lock 0 again in a fresh window, where the cap would allow it | cost     -1 | error: NoSuchElementException None.get 
 
 == Pool: return ==
-PASS | accept | return 2,000 wYOLO                                                 | cost    217 | true 
-PASS | accept | return 5,022 wYOLO (the most allowed), with no data input          | cost    217 | true 
-PASS | reject | return one unit over half the cap                                  | cost    136 | script is false 
-PASS | accept | return with a stray data input (none is read, so a stalled relay cannot block a return) | cost    220 | true 
-PASS | reject | return below the minimum                                           | cost    134 | script is false 
-PASS | reject | record more than was returned                                      | cost    201 | script is false 
-PASS | reject | return number not advanced                                         | cost    210 | script is false 
-PASS | reject | return touches the paid-locks registry                             | cost    147 | script is false 
-PASS | reject | return touches the cap state                                       | cost    220 | script is false 
-PASS | reject | return moves the Pool to another script                            | cost     75 | script is false 
-PASS | reject | return swaps the Pool's token for another                          | cost     94 | script is false 
-PASS | reject | return reduces the Pool's ERG                                      | cost     99 | script is false 
+PASS | accept | return 2,000 wYOLO                                                 | cost    227 | true 
+PASS | accept | return 5,022 wYOLO (the most allowed), with no data input          | cost    227 | true 
+PASS | reject | return one unit over half the cap                                  | cost    146 | script is false 
+PASS | accept | return with a stray data input (none is read, so a stalled relay cannot block a return) | cost    230 | true 
+PASS | reject | return below the minimum                                           | cost    144 | script is false 
+PASS | reject | record more than was returned                                      | cost    211 | script is false 
+PASS | reject | return number not advanced                                         | cost    220 | script is false 
+PASS | reject | return touches the paid-locks registry                             | cost    157 | script is false 
+PASS | reject | return touches the cap state                                       | cost    230 | script is false 
+PASS | reject | return moves the Pool to another script                            | cost     77 | script is false 
+PASS | reject | return swaps the Pool's token for another                          | cost     96 | script is false 
+PASS | reject | return reduces the Pool's ERG                                      | cost    101 | script is false 
 
 == Vault: release (coming back, Ergo to YOLO) ==
-PASS | reject | release paying another script                                      | cost    605 | script is false 
-PASS | reject | release paying one nano too few                                    | cost    609 | script is false 
-PASS | accept | release paying more out of the payer's own pocket (allowed)        | cost    717 | true 
-PASS | reject | release taking one extra nano out of the Vault                     | cost    614 | script is false 
-PASS | reject | release with work one unit short of 30 blocks                      | cost    508 | script is false 
-PASS | reject | release at a header not on the relay's best chain                  | cost    480 | script is false 
-PASS | reject | release with a data input that is not Relay Y                      | cost    415 | script is false 
+PASS | reject | release paying another script                                      | cost    615 | script is false 
+PASS | reject | release paying one nano too few                                    | cost    619 | script is false 
+PASS | accept | release paying more out of the payer's own pocket (allowed)        | cost    728 | true 
+PASS | reject | release taking one extra nano out of the Vault                     | cost    625 | script is false 
+PASS | reject | release with work one unit short of 30 blocks                      | cost    518 | script is false 
+PASS | reject | release at a header not on the relay's best chain                  | cost    490 | script is false 
+PASS | reject | release with a data input that is not Relay Y                      | cost    426 | script is false 
 PASS | reject | release with no pause box among the data inputs                    | cost     -1 | error: ArrayIndexOutOfBoundsException  
-PASS | reject | release with a second data input that is not the pause box         | cost    426 | script is false 
+PASS | reject | release with a second data input that is not the pause box         | cost    436 | script is false 
 PASS | reject | release with the relay and the pause box in the wrong order        | cost     -1 | error: NoSuchElementException None.get 
 PASS | reject | release against a Pool box that is not in the state                | cost     -1 | error: NoSuchElementException None.get 
-PASS | reject | release against a look-alike box without the Pool NFT              | cost    460 | script is false 
+PASS | reject | release against a look-alike box without the Pool NFT              | cost    470 | script is false 
 PASS | reject | release of a return number that does not exist                     | cost     -1 | error: NoSuchElementException None.get 
-PASS | reject | release that also changes the locks tree                           | cost    662 | script is false 
-PASS | reject | release moves the Vault to another script                          | cost     52 | script is false 
-PASS | reject | release drops the Vault NFT                                        | cost     60 | script is false 
-PASS | reject | release starts its cap window 81 blocks in the past                | cost    639 | script is false 
-PASS | accept | release return 0: 2,000 YOLO                                       | cost    717 | true 
+PASS | reject | release that also changes the locks tree                           | cost    672 | script is false 
+PASS | reject | release moves the Vault to another script                          | cost     54 | script is false 
+PASS | reject | release drops the Vault NFT                                        | cost     63 | script is false 
+PASS | reject | release starts its cap window 81 blocks in the past                | cost    649 | script is false 
+PASS | accept | release return 0: 2,000 YOLO                                       | cost    728 | true 
 PASS | reject | release return 0 a second time                                     | cost     -1 | error: NoSuchElementException None.get 
-PASS | accept | release return 1 (5,022) in the same window: 7,022 used            | cost    710 | true 
+PASS | accept | release return 1 (5,022) in the same window: 7,022 used            | cost    721 | true 
       books after the round trip: Vault holds 6022 YOLO; wYOLO outside the Pool 6022
 
 == Pause, as the Vault and the Pool read it ==
-PASS | accept | Vault: a release with the pause box at 0                           | cost    713 | true 
-PASS | reject | Vault: release while paused                                        | cost    442 | script is false 
-PASS | reject | Vault: release on the last paused block                            | cost    442 | script is false 
-PASS | accept | Vault: release on the first block after the pause ends by itself   | cost    713 | true 
+PASS | accept | Vault: a release with the pause box at 0                           | cost    724 | true 
+PASS | reject | Vault: release while paused                                        | cost    452 | script is false 
+PASS | reject | Vault: release on the last paused block                            | cost    452 | script is false 
+PASS | accept | Vault: release on the first block after the pause ends by itself   | cost    724 | true 
 PASS | reject | Vault: release while paused, pause box left out                    | cost     -1 | error: ArrayIndexOutOfBoundsException  
-PASS | reject | Vault: release while paused, reading an unpaused look-alike without the pause NFT | cost    429 | script is false 
-PASS | accept | Vault: release with the pause switched off for good (-1)           | cost    713 | true 
-PASS | accept | Vault: lock while paused (no data input, still works)              | cost    184 | true 
-PASS | accept | Vault: lock with the output's creation height 80 blocks old (allowed) | cost    184 | true 
-PASS | reject | Vault: lock with the output's creation height 81 blocks old        | cost     73 | script is false 
-PASS | reject | Vault: release with the output's creation height 81 blocks old     | cost     73 | script is false 
-PASS | accept | Pool: a claim with the pause box at 0                              | cost    751 | true 
-PASS | reject | Pool: claim while paused                                           | cost    461 | script is false 
-PASS | reject | Pool: claim on the last paused block                               | cost    461 | script is false 
-PASS | accept | Pool: claim on the first block after the pause ends by itself      | cost    751 | true 
+PASS | reject | Vault: release while paused, reading an unpaused look-alike without the pause NFT | cost    439 | script is false 
+PASS | accept | Vault: release with the pause switched off for good (-1)           | cost    724 | true 
+PASS | accept | Vault: lock while paused (no data input, still works)              | cost    194 | true 
+PASS | accept | Vault: lock with the output's creation height 80 blocks old (allowed) | cost    194 | true 
+PASS | reject | Vault: lock with the output's creation height 81 blocks old        | cost     76 | script is false 
+PASS | reject | Vault: release with the output's creation height 81 blocks old     | cost     76 | script is false 
+PASS | accept | Pool: a claim with the pause box at 0                              | cost    761 | true 
+PASS | reject | Pool: claim while paused                                           | cost    471 | script is false 
+PASS | reject | Pool: claim on the last paused block                               | cost    471 | script is false 
+PASS | accept | Pool: claim on the first block after the pause ends by itself      | cost    761 | true 
 PASS | reject | Pool: claim while paused, pause box left out                       | cost     -1 | error: ArrayIndexOutOfBoundsException  
-PASS | reject | Pool: claim while paused, reading an unpaused look-alike without the pause NFT | cost    448 | script is false 
-PASS | accept | Pool: claim with the pause switched off for good (-1)              | cost    751 | true 
-PASS | accept | Pool: return while paused (no data input, still works)             | cost    220 | true 
-PASS | accept | Pool: return with the output's creation height 20 blocks old (allowed) | cost    220 | true 
-PASS | reject | Pool: return with the output's creation height 21 blocks old       | cost    108 | script is false 
-PASS | reject | Pool: claim with the output's creation height 21 blocks old        | cost    108 | script is false 
+PASS | reject | Pool: claim while paused, reading an unpaused look-alike without the pause NFT | cost    458 | script is false 
+PASS | accept | Pool: claim with the pause switched off for good (-1)              | cost    761 | true 
+PASS | accept | Pool: return while paused (no data input, still works)             | cost    230 | true 
+PASS | accept | Pool: return with the output's creation height 20 blocks old (allowed) | cost    230 | true 
+PASS | reject | Pool: return with the output's creation height 21 blocks old       | cost    110 | script is false 
+PASS | reject | Pool: claim with the output's creation height 21 blocks old        | cost    110 | script is false 
+
+== No register above R7 on the successor ==
+PASS | reject | Vault: lock with the successor's R8 set to 1,000 bytes             | cost     84 | script is false 
+PASS | reject | Vault: lock with the successor's R8 set to a Long                  | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](8): invalid type of value TestValue(7) at id 
+PASS | reject | Vault: release with the successor's R8 set to 1,000 bytes          | cost     84 | script is false 
+PASS | reject | Vault: release with the successor's R8 set to a Long               | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](8): invalid type of value TestValue(7) at id 
+PASS | reject | Pool: return with the successor's R8 set to 1,000 bytes            | cost    118 | script is false 
+PASS | reject | Pool: return with the successor's R8 set to a Long                 | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](8): invalid type of value TestValue(7) at id 
+PASS | reject | Pool: claim with the successor's R8 set to 1,000 bytes             | cost    118 | script is false 
+PASS | reject | Pool: claim with the successor's R8 set to a Long                  | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](8): invalid type of value TestValue(7) at id 
+      a Vault successor with R9 set and R8 absent: the box serialiser refuses it: true
 
 == Burial floor (MIN_DIFF) ==
-PASS | reject | Vault: MIN_DIFF twice the header's difficulty, 30 blocks of the header's own work on top | cost    511 | script is false 
-PASS | accept | Vault:   30 times MIN_DIFF on top                                  | cost    713 | true 
-PASS | reject | Vault:   one unit short of that                                    | cost    511 | script is false 
-PASS | accept | Vault: MIN_DIFF half the header's difficulty, 30 blocks of its own work on top | cost    713 | true 
-PASS | reject | Vault:   one unit short                                            | cost    511 | script is false 
-PASS | reject | Pool: MIN_DIFF twice the header's difficulty, 720 blocks of the header's own work on top | cost    530 | script is false 
-PASS | accept | Pool:   720 times MIN_DIFF on top                                  | cost    754 | true 
-PASS | reject | Pool:   one unit short of that                                     | cost    530 | script is false 
-PASS | accept | Pool: MIN_DIFF half the header's difficulty, 720 blocks of its own work on top | cost    751 | true 
-PASS | reject | Pool:   one unit short                                             | cost    530 | script is false 
+PASS | reject | Vault: MIN_DIFF twice the header's difficulty, 30 blocks of the header's own work on top | cost    521 | script is false 
+PASS | accept | Vault:   30 times MIN_DIFF on top                                  | cost    724 | true 
+PASS | reject | Vault:   one unit short of that                                    | cost    521 | script is false 
+PASS | accept | Vault: MIN_DIFF half the header's difficulty, 30 blocks of its own work on top | cost    727 | true 
+PASS | reject | Vault:   one unit short                                            | cost    521 | script is false 
+PASS | reject | Pool: MIN_DIFF twice the header's difficulty, 720 blocks of the header's own work on top | cost    540 | script is false 
+PASS | accept | Pool:   720 times MIN_DIFF on top                                  | cost    764 | true 
+PASS | reject | Pool:   one unit short of that                                     | cost    540 | script is false 
+PASS | accept | Pool: MIN_DIFF half the header's difficulty, 720 blocks of its own work on top | cost    761 | true 
+PASS | reject | Pool:   one unit short                                             | cost    540 | script is false 
 
 == Paid registry: rows the other side could not write, and records with the same number ==
-PASS | reject | Pool: claim of a forged row of 1 unit                              | cost    678 | script is false 
-PASS | reject | Pool: claim of a forged row one unit under the Vault's MIN_LOCK (1 YOLO) | cost    678 | script is false 
-PASS | reject | Pool: claim of a forged row one unit over half the cap             | cost    683 | script is false 
-PASS | accept | Pool: claim of a row of exactly the minimum, 1 YOLO                | cost    744 | true 
-PASS | accept | Pool: claim of a row of exactly half the cap, 5,022 YOLO           | cost    747 | true 
-PASS | reject | Pool: claim of a forged 41-byte row (10 YOLO, one byte more)       | cost    675 | script is false 
-PASS | reject | Pool: claim of a forged 65000-byte row (10 YOLO, then padding)     | cost   2705 | script is false 
-PASS | accept | Pool: forged in-bounds row (1 YOLO) paid at number 0               | cost    744 | true 
-PASS | accept | Pool:   then the honest row (7 YOLO) at number 0: a second record  | cost    740 | true 
+PASS | reject | Pool: claim of a forged row of 1 unit                              | cost    688 | script is false 
+PASS | reject | Pool: claim of a forged row one unit under the Vault's MIN_LOCK (1 YOLO) | cost    691 | script is false 
+PASS | reject | Pool: claim of a forged row one unit over half the cap             | cost    690 | script is false 
+PASS | accept | Pool: claim of a row of exactly the minimum, 1 YOLO                | cost    757 | true 
+PASS | accept | Pool: claim of a row of exactly half the cap, 5,022 YOLO           | cost    754 | true 
+PASS | reject | Pool: claim of a forged 41-byte row (10 YOLO, one byte more)       | cost    685 | script is false 
+PASS | reject | Pool: claim of a forged 65000-byte row (10 YOLO, then padding)     | cost   2715 | script is false 
+PASS | accept | Pool: forged in-bounds row (1 YOLO) paid at number 0               | cost    757 | true 
+PASS | accept | Pool:   then the honest row (7 YOLO) at number 0: a second record  | cost    750 | true 
 PASS | reject | Pool:   the same honest row a second time                          | cost     -1 | error: NoSuchElementException None.get 
-PASS | accept | Pool: honest row (7 YOLO) at number 0 paid                         | cost    747 | true 
+PASS | accept | Pool: honest row (7 YOLO) at number 0 paid                         | cost    757 | true 
 PASS | reject | Pool:   the same number and row proven from another header         | cost     -1 | error: NoSuchElementException None.get 
-PASS | accept | Pool:   control: number 1 proven from that header                  | cost    743 | true 
-PASS | reject | Vault: release of a forged row of 1 unit                           | cost    650 | script is false 
-PASS | reject | Vault: release of a forged row one unit under the Pool's MIN_RETURN (1 YOLO) | cost    650 | script is false 
-PASS | reject | Vault: release of a forged row one unit over half the cap          | cost    649 | script is false 
-PASS | accept | Vault: release of a row of exactly the minimum, 1 YOLO             | cost    713 | true 
-PASS | accept | Vault: release of a row of exactly half the cap, 5,022 YOLO        | cost    713 | true 
-PASS | reject | Vault: release of a forged 41-byte row (10 YOLO, one byte more)    | cost    647 | script is false 
-PASS | reject | Vault: release of a forged 65000-byte row (10 YOLO, then padding)  | cost   2677 | script is false 
-PASS | accept | Vault: forged in-bounds row (1 YOLO) paid at number 0              | cost    713 | true 
-PASS | accept | Vault:   then the honest row (7 YOLO) at number 0: a second record | cost    709 | true 
+PASS | accept | Pool:   control: number 1 proven from that header                  | cost    753 | true 
+PASS | reject | Vault: release of a forged row of 1 unit                           | cost    660 | script is false 
+PASS | reject | Vault: release of a forged row one unit under the Pool's MIN_RETURN (1 YOLO) | cost    660 | script is false 
+PASS | reject | Vault: release of a forged row one unit over half the cap          | cost    663 | script is false 
+PASS | accept | Vault: release of a row of exactly the minimum, 1 YOLO             | cost    723 | true 
+PASS | accept | Vault: release of a row of exactly half the cap, 5,022 YOLO        | cost    726 | true 
+PASS | reject | Vault: release of a forged 41-byte row (10 YOLO, one byte more)    | cost    657 | script is false 
+PASS | reject | Vault: release of a forged 65000-byte row (10 YOLO, then padding)  | cost   2687 | script is false 
+PASS | accept | Vault: forged in-bounds row (1 YOLO) paid at number 0              | cost    723 | true 
+PASS | accept | Vault:   then the honest row (7 YOLO) at number 0: a second record | cost    716 | true 
 PASS | reject | Vault:   the same honest row a second time                         | cost     -1 | error: NoSuchElementException None.get 
-PASS | accept | Vault: honest row (7 YOLO) at number 0 paid                        | cost    716 | true 
+PASS | accept | Vault: honest row (7 YOLO) at number 0 paid                        | cost    723 | true 
 PASS | reject | Vault:   the same number and row proven from another header        | cost     -1 | error: NoSuchElementException None.get 
-PASS | accept | Vault:   control: number 1 proven from that header                 | cost    712 | true 
+PASS | accept | Vault:   control: number 1 proven from that header                 | cost    722 | true 
 
 == The pause box itself (pause_v0.es) ==
 PASS | accept | YOLO: pause for a week (20160 blocks)                              | cost    197 | reduces to 2 of the 3 signer keys 
@@ -368,205 +386,218 @@ PASS | reject | Relay Y started on a header whose ignored size byte is 1 (id of 
 PASS | reject | Relay Y under a different script                                   | cost      0 | caught: script is the published one 
 
 == Start-up: R7 starts as (0, 0) or as (the creation height, 0) ==
-PASS | accept | Vault, young chain, R7 (0, 0): first payout (5,022) at 150         | cost    710 | true (window starts at 0, the next at 2880)
-PASS | reject | Vault, young chain, R7 (0, 0):   the same payout writing window start 150 instead | cost    632 | script is false 
-PASS | accept | Vault, young chain, R7 (0, 0):   second payout (5,022) at 151: exactly 10,044 | cost    710 | true 
-PASS | reject | Vault, young chain, R7 (0, 0):   third payout (1 YOLO) at 151      | cost    639 | script is false 
-PASS | reject | Vault, young chain, R7 (0, 0):   third payout on the window's last block, 2879 | cost    639 | script is false 
-PASS | accept | Vault, young chain, R7 (0, 0):   third payout at 2880, the first block of a new window | cost    720 | true 
+PASS | accept | Vault, young chain, R7 (0, 0): first payout (5,022) at 150         | cost    723 | true (window starts at 0, the next at 2880)
+PASS | reject | Vault, young chain, R7 (0, 0):   the same payout writing window start 150 instead | cost    645 | script is false 
+PASS | accept | Vault, young chain, R7 (0, 0):   second payout (5,022) at 151: exactly 10,044 | cost    723 | true 
+PASS | reject | Vault, young chain, R7 (0, 0):   third payout (1 YOLO) at 151      | cost    652 | script is false 
+PASS | reject | Vault, young chain, R7 (0, 0):   third payout on the window's last block, 2879 | cost    652 | script is false 
+PASS | accept | Vault, young chain, R7 (0, 0):   third payout at 2880, the first block of a new window | cost    733 | true 
       Vault, young chain, R7 (0, 0): 10,044 out from block 150; the next payout may come at 2880, 2730 blocks after the first
-PASS | accept | Vault, young chain, R7 (100, 0): first payout (5,022) at 150       | cost    710 | true (window starts at 100, the next at 2980)
-PASS | reject | Vault, young chain, R7 (100, 0):   the same payout writing window start 150 instead | cost    632 | script is false 
-PASS | accept | Vault, young chain, R7 (100, 0):   second payout (5,022) at 151: exactly 10,044 | cost    710 | true 
-PASS | reject | Vault, young chain, R7 (100, 0):   third payout (1 YOLO) at 151    | cost    639 | script is false 
-PASS | reject | Vault, young chain, R7 (100, 0):   third payout on the window's last block, 2979 | cost    639 | script is false 
-PASS | accept | Vault, young chain, R7 (100, 0):   third payout at 2980, the first block of a new window | cost    720 | true 
+PASS | accept | Vault, young chain, R7 (100, 0): first payout (5,022) at 150       | cost    723 | true (window starts at 100, the next at 2980)
+PASS | reject | Vault, young chain, R7 (100, 0):   the same payout writing window start 150 instead | cost    645 | script is false 
+PASS | accept | Vault, young chain, R7 (100, 0):   second payout (5,022) at 151: exactly 10,044 | cost    723 | true 
+PASS | reject | Vault, young chain, R7 (100, 0):   third payout (1 YOLO) at 151    | cost    652 | script is false 
+PASS | reject | Vault, young chain, R7 (100, 0):   third payout on the window's last block, 2979 | cost    652 | script is false 
+PASS | accept | Vault, young chain, R7 (100, 0):   third payout at 2980, the first block of a new window | cost    733 | true 
       Vault, young chain, R7 (100, 0): 10,044 out from block 150; the next payout may come at 2980, 2830 blocks after the first
-PASS | accept | Vault, old chain, R7 (0, 0): first payout (5,022) at 2000050       | cost    717 | true (window starts at 2000050, the next at 2002930)
-PASS | reject | Vault, old chain, R7 (0, 0):   the same payout writing window start 0 instead | cost    639 | script is false 
-PASS | accept | Vault, old chain, R7 (0, 0):   second payout (5,022) at 2000051: exactly 10,044 | cost    710 | true 
-PASS | reject | Vault, old chain, R7 (0, 0):   third payout (1 YOLO) at 2000051    | cost    639 | script is false 
-PASS | reject | Vault, old chain, R7 (0, 0):   third payout on the window's last block, 2002929 | cost    639 | script is false 
-PASS | accept | Vault, old chain, R7 (0, 0):   third payout at 2002930, the first block of a new window | cost    720 | true 
+PASS | accept | Vault, old chain, R7 (0, 0): first payout (5,022) at 2000050       | cost    730 | true (window starts at 2000050, the next at 2002930)
+PASS | reject | Vault, old chain, R7 (0, 0):   the same payout writing window start 0 instead | cost    652 | script is false 
+PASS | accept | Vault, old chain, R7 (0, 0):   second payout (5,022) at 2000051: exactly 10,044 | cost    723 | true 
+PASS | reject | Vault, old chain, R7 (0, 0):   third payout (1 YOLO) at 2000051    | cost    652 | script is false 
+PASS | reject | Vault, old chain, R7 (0, 0):   third payout on the window's last block, 2002929 | cost    652 | script is false 
+PASS | accept | Vault, old chain, R7 (0, 0):   third payout at 2002930, the first block of a new window | cost    733 | true 
       Vault, old chain, R7 (0, 0): 10,044 out from block 2000050; the next payout may come at 2002930, 2880 blocks after the first
-PASS | accept | Vault, old chain, R7 (2000000, 0): first payout (5,022) at 2000050 | cost    710 | true (window starts at 2000000, the next at 2002880)
-PASS | reject | Vault, old chain, R7 (2000000, 0):   the same payout writing window start 2000050 instead | cost    632 | script is false 
-PASS | accept | Vault, old chain, R7 (2000000, 0):   second payout (5,022) at 2000051: exactly 10,044 | cost    710 | true 
-PASS | reject | Vault, old chain, R7 (2000000, 0):   third payout (1 YOLO) at 2000051 | cost    639 | script is false 
-PASS | reject | Vault, old chain, R7 (2000000, 0):   third payout on the window's last block, 2002879 | cost    639 | script is false 
-PASS | accept | Vault, old chain, R7 (2000000, 0):   third payout at 2002880, the first block of a new window | cost    720 | true 
+PASS | accept | Vault, old chain, R7 (2000000, 0): first payout (5,022) at 2000050 | cost    723 | true (window starts at 2000000, the next at 2002880)
+PASS | reject | Vault, old chain, R7 (2000000, 0):   the same payout writing window start 2000050 instead | cost    645 | script is false 
+PASS | accept | Vault, old chain, R7 (2000000, 0):   second payout (5,022) at 2000051: exactly 10,044 | cost    723 | true 
+PASS | reject | Vault, old chain, R7 (2000000, 0):   third payout (1 YOLO) at 2000051 | cost    652 | script is false 
+PASS | reject | Vault, old chain, R7 (2000000, 0):   third payout on the window's last block, 2002879 | cost    652 | script is false 
+PASS | accept | Vault, old chain, R7 (2000000, 0):   third payout at 2002880, the first block of a new window | cost    733 | true 
       Vault, old chain, R7 (2000000, 0): 10,044 out from block 2000050; the next payout may come at 2002880, 2830 blocks after the first
-PASS | accept | Pool, young chain, R7 (0, 0): first payout (5,022) at 150          | cost    741 | true (window starts at 0, the next at 720)
-PASS | reject | Pool, young chain, R7 (0, 0):   the same payout writing window start 150 instead | cost    663 | script is false 
-PASS | accept | Pool, young chain, R7 (0, 0):   second payout (5,022) at 151: exactly 10,044 | cost    741 | true 
-PASS | reject | Pool, young chain, R7 (0, 0):   third payout (1 YOLO) at 151       | cost    670 | script is false 
-PASS | reject | Pool, young chain, R7 (0, 0):   third payout on the window's last block, 719 | cost    670 | script is false 
-PASS | accept | Pool, young chain, R7 (0, 0):   third payout at 720, the first block of a new window | cost    751 | true 
+PASS | accept | Pool, young chain, R7 (0, 0): first payout (5,022) at 150          | cost    751 | true (window starts at 0, the next at 720)
+PASS | reject | Pool, young chain, R7 (0, 0):   the same payout writing window start 150 instead | cost    673 | script is false 
+PASS | accept | Pool, young chain, R7 (0, 0):   second payout (5,022) at 151: exactly 10,044 | cost    751 | true 
+PASS | reject | Pool, young chain, R7 (0, 0):   third payout (1 YOLO) at 151       | cost    680 | script is false 
+PASS | reject | Pool, young chain, R7 (0, 0):   third payout on the window's last block, 719 | cost    680 | script is false 
+PASS | accept | Pool, young chain, R7 (0, 0):   third payout at 720, the first block of a new window | cost    761 | true 
       Pool, young chain, R7 (0, 0): 10,044 out from block 150; the next payout may come at 720, 570 blocks after the first
-PASS | accept | Pool, young chain, R7 (100, 0): first payout (5,022) at 150        | cost    741 | true (window starts at 100, the next at 820)
-PASS | reject | Pool, young chain, R7 (100, 0):   the same payout writing window start 150 instead | cost    663 | script is false 
-PASS | accept | Pool, young chain, R7 (100, 0):   second payout (5,022) at 151: exactly 10,044 | cost    741 | true 
-PASS | reject | Pool, young chain, R7 (100, 0):   third payout (1 YOLO) at 151     | cost    670 | script is false 
-PASS | reject | Pool, young chain, R7 (100, 0):   third payout on the window's last block, 819 | cost    670 | script is false 
-PASS | accept | Pool, young chain, R7 (100, 0):   third payout at 820, the first block of a new window | cost    751 | true 
+PASS | accept | Pool, young chain, R7 (100, 0): first payout (5,022) at 150        | cost    751 | true (window starts at 100, the next at 820)
+PASS | reject | Pool, young chain, R7 (100, 0):   the same payout writing window start 150 instead | cost    673 | script is false 
+PASS | accept | Pool, young chain, R7 (100, 0):   second payout (5,022) at 151: exactly 10,044 | cost    751 | true 
+PASS | reject | Pool, young chain, R7 (100, 0):   third payout (1 YOLO) at 151     | cost    680 | script is false 
+PASS | reject | Pool, young chain, R7 (100, 0):   third payout on the window's last block, 819 | cost    680 | script is false 
+PASS | accept | Pool, young chain, R7 (100, 0):   third payout at 820, the first block of a new window | cost    761 | true 
       Pool, young chain, R7 (100, 0): 10,044 out from block 150; the next payout may come at 820, 670 blocks after the first
-PASS | accept | Pool, old chain, R7 (0, 0): first payout (5,022) at 2000050        | cost    748 | true (window starts at 2000050, the next at 2000770)
-PASS | reject | Pool, old chain, R7 (0, 0):   the same payout writing window start 0 instead | cost    670 | script is false 
-PASS | accept | Pool, old chain, R7 (0, 0):   second payout (5,022) at 2000051: exactly 10,044 | cost    741 | true 
-PASS | reject | Pool, old chain, R7 (0, 0):   third payout (1 YOLO) at 2000051     | cost    670 | script is false 
-PASS | reject | Pool, old chain, R7 (0, 0):   third payout on the window's last block, 2000769 | cost    670 | script is false 
-PASS | accept | Pool, old chain, R7 (0, 0):   third payout at 2000770, the first block of a new window | cost    751 | true 
+PASS | accept | Pool, old chain, R7 (0, 0): first payout (5,022) at 2000050        | cost    758 | true (window starts at 2000050, the next at 2000770)
+PASS | reject | Pool, old chain, R7 (0, 0):   the same payout writing window start 0 instead | cost    680 | script is false 
+PASS | accept | Pool, old chain, R7 (0, 0):   second payout (5,022) at 2000051: exactly 10,044 | cost    751 | true 
+PASS | reject | Pool, old chain, R7 (0, 0):   third payout (1 YOLO) at 2000051     | cost    680 | script is false 
+PASS | reject | Pool, old chain, R7 (0, 0):   third payout on the window's last block, 2000769 | cost    680 | script is false 
+PASS | accept | Pool, old chain, R7 (0, 0):   third payout at 2000770, the first block of a new window | cost    761 | true 
       Pool, old chain, R7 (0, 0): 10,044 out from block 2000050; the next payout may come at 2000770, 720 blocks after the first
-PASS | accept | Pool, old chain, R7 (2000000, 0): first payout (5,022) at 2000050  | cost    741 | true (window starts at 2000000, the next at 2000720)
-PASS | reject | Pool, old chain, R7 (2000000, 0):   the same payout writing window start 2000050 instead | cost    663 | script is false 
-PASS | accept | Pool, old chain, R7 (2000000, 0):   second payout (5,022) at 2000051: exactly 10,044 | cost    741 | true 
-PASS | reject | Pool, old chain, R7 (2000000, 0):   third payout (1 YOLO) at 2000051 | cost    670 | script is false 
-PASS | reject | Pool, old chain, R7 (2000000, 0):   third payout on the window's last block, 2000719 | cost    670 | script is false 
-PASS | accept | Pool, old chain, R7 (2000000, 0):   third payout at 2000720, the first block of a new window | cost    751 | true 
+PASS | accept | Pool, old chain, R7 (2000000, 0): first payout (5,022) at 2000050  | cost    751 | true (window starts at 2000000, the next at 2000720)
+PASS | reject | Pool, old chain, R7 (2000000, 0):   the same payout writing window start 2000050 instead | cost    673 | script is false 
+PASS | accept | Pool, old chain, R7 (2000000, 0):   second payout (5,022) at 2000051: exactly 10,044 | cost    751 | true 
+PASS | reject | Pool, old chain, R7 (2000000, 0):   third payout (1 YOLO) at 2000051 | cost    680 | script is false 
+PASS | reject | Pool, old chain, R7 (2000000, 0):   third payout on the window's last block, 2000719 | cost    680 | script is false 
+PASS | accept | Pool, old chain, R7 (2000000, 0):   third payout at 2000720, the first block of a new window | cost    761 | true 
       Pool, old chain, R7 (2000000, 0): 10,044 out from block 2000050; the next payout may come at 2000720, 670 blocks after the first
-PASS | accept | Vault, steady state: 5,022 on the last block of a window (2002879) | cost    710 | true 
-PASS | accept | Vault, steady state:   5,022 more on that block: 10,044            | cost    710 | true 
-PASS | reject | Vault, steady state:   next block: new window, start set 80 back to 2002800 | cost    639 | script is false 
-PASS | accept | Vault, steady state:   next block: new window, start = HEIGHT (2002880) | cost    720 | true 
-PASS | accept | Vault, steady state:   5,022 more in that window: 10,044           | cost    713 | true 
-PASS | reject | Vault, steady state:   reset at 2005680, its start + WINDOW - SLACK, count restarted: follows from the unchanged not-fresh rule | cost    632 | script is false 
-PASS | reject | Vault, steady state:   window started SLACK back (2002800): reset at 2005680, start set SLACK back (2005600) | cost    639 | script is false 
-PASS | accept | Vault, steady state:     the same reset, start = HEIGHT (2005680)  | cost    723 | true 
-PASS | accept | Vault, steady state:   at 2005760, 2002880 + WINDOW: a third window | cost    723 | true 
-PASS | accept | Vault, steady state:   5,022 more in the third window: 10,044      | cost    714 | true 
+PASS | accept | Vault, steady state: 5,022 on the last block of a window (2002879) | cost    723 | true 
+PASS | accept | Vault, steady state:   5,022 more on that block: 10,044            | cost    723 | true 
+PASS | reject | Vault, steady state:   next block: new window, start set 80 back to 2002800 | cost    652 | script is false 
+PASS | accept | Vault, steady state:   next block: new window, start = HEIGHT (2002880) | cost    733 | true 
+PASS | accept | Vault, steady state:   5,022 more in that window: 10,044           | cost    726 | true 
+PASS | reject | Vault, steady state:   reset at 2005680, its start + WINDOW - SLACK, count restarted: follows from the unchanged not-fresh rule | cost    645 | script is false 
+PASS | reject | Vault, steady state:   window started SLACK back (2002800): reset at 2005680, start set SLACK back (2005600) | cost    652 | script is false 
+PASS | accept | Vault, steady state:     the same reset, start = HEIGHT (2005680)  | cost    736 | true 
+PASS | accept | Vault, steady state:   at 2005760, 2002880 + WINDOW: a third window | cost    736 | true 
+PASS | accept | Vault, steady state:   5,022 more in the third window: 10,044      | cost    727 | true 
       Vault, steady state: 30,132 out between blocks 2002879 and 2005760, 2882 blocks (WINDOW is 2880); the most out in any 2880 blocks in a row is 20,088, as in blocks 2002879 to 2005758 (paid on 2002879 and 2002880)
-PASS | accept | Pool, steady state: 5,022 on the last block of a window (2000719)  | cost    741 | true 
-PASS | accept | Pool, steady state:   5,022 more on that block: 10,044             | cost    741 | true 
-PASS | reject | Pool, steady state:   next block: new window, start set 20 back to 2000700 | cost    670 | script is false 
-PASS | accept | Pool, steady state:   next block: new window, start = HEIGHT (2000720) | cost    751 | true 
-PASS | accept | Pool, steady state:   5,022 more in that window: 10,044            | cost    744 | true 
-PASS | reject | Pool, steady state:   reset at 2001420, its start + WINDOW - SLACK, count restarted: follows from the unchanged not-fresh rule | cost    663 | script is false 
-PASS | reject | Pool, steady state:   window started SLACK back (2000700): reset at 2001420, start set SLACK back (2001400) | cost    670 | script is false 
-PASS | accept | Pool, steady state:     the same reset, start = HEIGHT (2001420)   | cost    754 | true 
-PASS | accept | Pool, steady state:   at 2001440, 2000720 + WINDOW: a third window | cost    754 | true 
-PASS | accept | Pool, steady state:   5,022 more in the third window: 10,044       | cost    745 | true 
+PASS | accept | Pool, steady state: 5,022 on the last block of a window (2000719)  | cost    751 | true 
+PASS | accept | Pool, steady state:   5,022 more on that block: 10,044             | cost    751 | true 
+PASS | reject | Pool, steady state:   next block: new window, start set 20 back to 2000700 | cost    680 | script is false 
+PASS | accept | Pool, steady state:   next block: new window, start = HEIGHT (2000720) | cost    761 | true 
+PASS | accept | Pool, steady state:   5,022 more in that window: 10,044            | cost    754 | true 
+PASS | reject | Pool, steady state:   reset at 2001420, its start + WINDOW - SLACK, count restarted: follows from the unchanged not-fresh rule | cost    673 | script is false 
+PASS | reject | Pool, steady state:   window started SLACK back (2000700): reset at 2001420, start set SLACK back (2001400) | cost    680 | script is false 
+PASS | accept | Pool, steady state:     the same reset, start = HEIGHT (2001420)   | cost    764 | true 
+PASS | accept | Pool, steady state:   at 2001440, 2000720 + WINDOW: a third window | cost    764 | true 
+PASS | accept | Pool, steady state:   5,022 more in the third window: 10,044       | cost    755 | true 
       Pool, steady state: 30,132 out between blocks 2000719 and 2001440, 722 blocks (WINDOW is 720); the most out in any 720 blocks in a row is 20,088, as in blocks 2000719 to 2001438 (paid on 2000719 and 2000720)
 
 == Where a new window may start ==
-PASS | reject | Vault, window from 2000000: new window at 2002920, start set SLACK back (2002840) | cost    639 | script is false 
-PASS | accept | Vault, window from 2000000:   start = HEIGHT (2002920)             | cost    717 | true 
-PASS | accept | Vault, window from 2000000:   start = old start + WINDOW (2002880), the earliest allowed | cost    717 | true 
-PASS | reject | Vault, window from 2000000:   start one block before that (2002879) | cost    639 | script is false 
-PASS | reject | Vault, window from 2000000:   start one block ahead of HEIGHT (2002921) | cost    633 | script is false 
-PASS | reject | Vault, window from 2000000: reset at 2002800, old start + WINDOW - SLACK, start = HEIGHT: follows from the unchanged not-fresh rule | cost    632 | script is false 
-PASS | reject | Vault, window from 2000000: window started SLACK back (1999920) instead: reset at 2002800, start set SLACK back (2002720) | cost    639 | script is false 
-PASS | accept | Vault, window from 2000000:   the same reset, start = HEIGHT (2002800) | cost    717 | true 
-PASS | accept | Vault, window from 2000000: reset at 2002880, old start + WINDOW, start = HEIGHT | cost    717 | true 
-PASS | accept | Vault, window from 2000000: new window at 2002965, start set SLACK back (2002885), after old start + WINDOW | cost    717 | true 
-PASS | reject | Vault, window from 2000000:   start SLACK + 1 back (2002884)       | cost    639 | script is false 
-PASS | reject | Pool, window from 2000000: new window at 2000730, start set SLACK back (2000710) | cost    670 | script is false 
-PASS | accept | Pool, window from 2000000:   start = HEIGHT (2000730)              | cost    748 | true 
-PASS | accept | Pool, window from 2000000:   start = old start + WINDOW (2000720), the earliest allowed | cost    748 | true 
-PASS | reject | Pool, window from 2000000:   start one block before that (2000719) | cost    670 | script is false 
-PASS | reject | Pool, window from 2000000:   start one block ahead of HEIGHT (2000731) | cost    664 | script is false 
-PASS | reject | Pool, window from 2000000: reset at 2000700, old start + WINDOW - SLACK, start = HEIGHT: follows from the unchanged not-fresh rule | cost    663 | script is false 
-PASS | reject | Pool, window from 2000000: window started SLACK back (1999980) instead: reset at 2000700, start set SLACK back (2000680) | cost    670 | script is false 
-PASS | accept | Pool, window from 2000000:   the same reset, start = HEIGHT (2000700) | cost    748 | true 
-PASS | accept | Pool, window from 2000000: reset at 2000720, old start + WINDOW, start = HEIGHT | cost    748 | true 
-PASS | accept | Pool, window from 2000000: new window at 2000745, start set SLACK back (2000725), after old start + WINDOW | cost    748 | true 
-PASS | reject | Pool, window from 2000000:   start SLACK + 1 back (2000724)        | cost    670 | script is false 
+PASS | reject | Vault, window from 2000000: new window at 2002920, start set SLACK back (2002840) | cost    652 | script is false 
+PASS | accept | Vault, window from 2000000:   start = HEIGHT (2002920)             | cost    730 | true 
+PASS | accept | Vault, window from 2000000:   start = old start + WINDOW (2002880), the earliest allowed | cost    730 | true 
+PASS | reject | Vault, window from 2000000:   start one block before that (2002879) | cost    652 | script is false 
+PASS | reject | Vault, window from 2000000:   start one block ahead of HEIGHT (2002921) | cost    646 | script is false 
+PASS | reject | Vault, window from 2000000: reset at 2002800, old start + WINDOW - SLACK, start = HEIGHT: follows from the unchanged not-fresh rule | cost    645 | script is false 
+PASS | reject | Vault, window from 2000000: window started SLACK back (1999920) instead: reset at 2002800, start set SLACK back (2002720) | cost    652 | script is false 
+PASS | accept | Vault, window from 2000000:   the same reset, start = HEIGHT (2002800) | cost    730 | true 
+PASS | accept | Vault, window from 2000000: reset at 2002880, old start + WINDOW, start = HEIGHT | cost    730 | true 
+PASS | accept | Vault, window from 2000000: new window at 2002965, start set SLACK back (2002885), after old start + WINDOW | cost    730 | true 
+PASS | reject | Vault, window from 2000000:   start SLACK + 1 back (2002884)       | cost    652 | script is false 
+PASS | reject | Pool, window from 2000000: new window at 2000730, start set SLACK back (2000710) | cost    680 | script is false 
+PASS | accept | Pool, window from 2000000:   start = HEIGHT (2000730)              | cost    758 | true 
+PASS | accept | Pool, window from 2000000:   start = old start + WINDOW (2000720), the earliest allowed | cost    758 | true 
+PASS | reject | Pool, window from 2000000:   start one block before that (2000719) | cost    680 | script is false 
+PASS | reject | Pool, window from 2000000:   start one block ahead of HEIGHT (2000731) | cost    674 | script is false 
+PASS | reject | Pool, window from 2000000: reset at 2000700, old start + WINDOW - SLACK, start = HEIGHT: follows from the unchanged not-fresh rule | cost    673 | script is false 
+PASS | reject | Pool, window from 2000000: window started SLACK back (1999980) instead: reset at 2000700, start set SLACK back (2000680) | cost    680 | script is false 
+PASS | accept | Pool, window from 2000000:   the same reset, start = HEIGHT (2000700) | cost    758 | true 
+PASS | accept | Pool, window from 2000000: reset at 2000720, old start + WINDOW, start = HEIGHT | cost    758 | true 
+PASS | accept | Pool, window from 2000000: new window at 2000745, start set SLACK back (2000725), after old start + WINDOW | cost    758 | true 
+PASS | reject | Pool, window from 2000000:   start SLACK + 1 back (2000724)        | cost    680 | script is false 
 
-TOTAL: 315 passed, 0 failed
+TOTAL: 323 passed, 0 failed
 
 
 ==============================================================================
 Relay E stand-in and its mainnet variant: harness cases
 ==============================================================================
 
-relay_e_v0 tree: 1400 bytes
+relay_e_v0 tree: 1408 bytes
 
 == Relay E: real YOLO headers across a real difficulty change ==
-PASS | accept | extend (123, nBits 34834432)                                       | cost    566 | true 
-PASS | accept | extend (124, nBits 34834432)                                       | cost    567 | true 
-PASS | accept | extend (125, nBits 34834432)                                       | cost    571 | true 
-PASS | accept | extend (126, nBits 34834432)                                       | cost    576 | true 
-PASS | accept | extend (127, nBits 34834432)                                       | cost    578 | true 
-PASS | accept | extend (128, nBits 34834432)                                       | cost    578 | true 
-PASS | accept | extend (129, nBits 35474432)  <- difficulty changes here for real  | cost    603 | true 
-PASS | accept | extend (130, nBits 35474432)                                       | cost    583 | true 
-PASS | accept | extend (131, nBits 35474432)                                       | cost    587 | true 
-PASS | accept | extend (132, nBits 35474432)                                       | cost    583 | true 
-PASS | accept | extend (133, nBits 35474432)                                       | cost    583 | true 
+PASS | accept | extend (123, nBits 34834432)                                       | cost    576 | true 
+PASS | accept | extend (124, nBits 34834432)                                       | cost    577 | true 
+PASS | accept | extend (125, nBits 34834432)                                       | cost    581 | true 
+PASS | accept | extend (126, nBits 34834432)                                       | cost    586 | true 
+PASS | accept | extend (127, nBits 34834432)                                       | cost    588 | true 
+PASS | accept | extend (128, nBits 34834432)                                       | cost    588 | true 
+PASS | accept | extend (129, nBits 35474432)  <- difficulty changes here for real  | cost    613 | true 
+PASS | accept | extend (130, nBits 35474432)                                       | cost    593 | true 
+PASS | accept | extend (131, nBits 35474432)                                       | cost    597 | true 
+PASS | accept | extend (132, nBits 35474432)                                       | cost    593 | true 
+PASS | accept | extend (133, nBits 35474432)                                       | cost    593 | true 
 
 == Relay E: refusals ==
 PASS | reject | bad work: nonce changed by one bit                                 | cost    338 | script is false 
 PASS | reject | bad work: timestamp changed by one bit                             | cost    338 | script is false 
 PASS | reject | unknown parent                                                     | cost     -1 | error: NoSuchElementException None.get 
 PASS | reject | inside a period, parent recorded with a different difficulty       | cost    381 | script is false 
-PASS | accept | at the boundary, up by 1.498x                                      | cost    589 | true 
+PASS | accept | at the boundary, up by 1.498x                                      | cost    599 | true 
 PASS | reject | at the boundary, up by 1.502x                                      | cost    391 | script is false 
 PASS | reject | at the boundary, down to 0.4995x                                   | cost    407 | script is false 
-PASS | reject | output moved to another script                                     | cost    523 | script is false 
-PASS | accept | relayer takes the reward when the tip moves (box holds 6 ERG)      | cost    566 | true 
-PASS | reject | relayer takes twice the reward                                     | cost    556 | script is false 
-PASS | accept | box holds exactly floor + reward: reward allowed                   | cost    566 | true 
-PASS | reject | box holds one nano less than floor + reward: no reward             | cost    556 | script is false 
-PASS | accept |   same box, header accepted without a reward                       | cost    566 | true 
-PASS | reject | box holds 2 ERG (under the old 1 ERG floor this paid): no reward   | cost    556 | script is false 
-PASS | accept | MIN_DIFF equal to the header's difficulty: reward paid             | cost    566 | true 
-PASS | reject | MIN_DIFF one above the header's difficulty: reward refused         | cost    551 | script is false 
-PASS | accept |   same header without the reward: still accepted                   | cost    560 | true 
-PASS | accept | parent 1,000,000 below the tip (no limit)                          | cost    571 | true 
+PASS | reject | output moved to another script                                     | cost    525 | script is false 
+PASS | accept | relayer takes the reward when the tip moves (box holds 6 ERG)      | cost    576 | true 
+PASS | reject | relayer takes twice the reward                                     | cost    558 | script is false 
+PASS | accept | box holds exactly floor + reward: reward allowed                   | cost    576 | true 
+PASS | reject | box holds one nano less than floor + reward: no reward             | cost    558 | script is false 
+PASS | accept |   same box, header accepted without a reward                       | cost    576 | true 
+PASS | reject | box holds 2 ERG (under the old 1 ERG floor this paid): no reward   | cost    558 | script is false 
+PASS | accept | MIN_DIFF equal to the header's difficulty: reward paid             | cost    576 | true 
+PASS | reject | MIN_DIFF one above the header's difficulty: reward refused         | cost    553 | script is false 
+PASS | accept |   same header without the reward: still accepted                   | cost    570 | true 
+PASS | accept | parent 1,000,000 below the tip (no limit)                          | cost    581 | true 
 
-== Relay E, mainnet variant (tree 1393 bytes) ==
-PASS | accept | extend the tip, value kept                                         | cost    565 | true 
-PASS | reject | extend the tip, taking 0.01 ERG                                    | cost    552 | script is false 
-PASS | reject | extend the tip, taking one nano                                    | cost    552 | script is false 
-PASS | reject | a box made below the floor cannot be advanced                      | cost    555 | script is false 
-PASS | accept |   until it is topped up to the floor in the same transaction       | cost    565 | true 
+== Relay E, mainnet variant (tree 1401 bytes) ==
+PASS | accept | extend the tip, value kept                                         | cost    575 | true 
+PASS | reject | extend the tip, taking 0.01 ERG                                    | cost    554 | script is false 
+PASS | reject | extend the tip, taking one nano                                    | cost    554 | script is false 
+PASS | reject | a box made below the floor cannot be advanced                      | cost    557 | script is false 
+PASS | accept |   until it is topped up to the floor in the same transaction       | cost    575 | true 
 PASS | reject | bad work: nonce changed by one bit                                 | cost    338 | script is false 
+
+== relay_e_v0: no register above R8 on the output ==
+PASS | reject | tip moves, output's R9 set to 1,000 bytes                          | cost    576 | script is false 
+PASS | reject | tip moves, output's R9 set to a Long                               | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
+PASS | reject | tip stays (tip far ahead), output's R9 set to 1,000 bytes          | cost    581 | script is false 
+PASS | reject | tip stays (tip far ahead), output's R9 set to a Long               | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
+
+== relay_e_mainnet_v0: no register above R8 on the output ==
+PASS | reject | tip moves, output's R9 set to 1,000 bytes                          | cost    575 | script is false 
+PASS | reject | tip moves, output's R9 set to a Long                               | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
+PASS | reject | tip stays (tip far ahead), output's R9 set to 1,000 bytes          | cost    585 | script is false 
+PASS | reject | tip stays (tip far ahead), output's R9 set to a Long               | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
+PASS | accept |   control: tip stays, output with R4 to R8 only                    | cost    585 | true 
 
 == relay_e_v0: the cumulative work bytes must be the work's toBytes ==
 PASS | reject | work bytes zero-padded to 65,500 bytes                             | cost    415 | script is false 
 PASS | reject | work bytes with one extra leading 0x00                             | cost    415 | script is false 
-PASS | accept | work bytes exactly the work's toBytes                              | cost    566 | true 
-PASS | accept |   after that row, its child (124) is accepted                      | cost    567 | true 
+PASS | accept | work bytes exactly the work's toBytes                              | cost    576 | true 
+PASS | accept |   after that row, its child (124) is accepted                      | cost    577 | true 
 
 == relay_e_v0: inside a period the decoded difficulty is compared, not nBits ==
-PASS | accept | parent 122 recorded under 0x02138801 (also 5000), the real 123 (0x02138800) | cost    566 | true 
+PASS | accept | parent 122 recorded under 0x02138801 (also 5000), the real 123 (0x02138800) | cost    576 | true 
 PASS | reject | parent 122 recorded at 5001 (another difficulty), the real 123 refused | cost    381 | script is false 
-PASS | accept | mined 123' with nBits 0x02138801 (5000) on the real 122, mid-period | cost    564 | true 
-PASS | accept |   then its child 124' with the canonical 0x02138800                | cost    571 | true 
-PASS | accept | after the boundary: mined 129' with 0x021d4c01 (7500) on the real 128 | cost    589 | true 
-PASS | accept |   then its child 130' with the canonical 0x021d4c00                | cost    571 | true 
+PASS | accept | mined 123' with nBits 0x02138801 (5000) on the real 122, mid-period | cost    574 | true 
+PASS | accept |   then its child 124' with the canonical 0x02138800                | cost    581 | true 
+PASS | accept | after the boundary: mined 129' with 0x021d4c01 (7500) on the real 128 | cost    599 | true 
+PASS | accept |   then its child 130' with the canonical 0x021d4c00                | cost    581 | true 
 
 == relay_e_v0: the header bytes must be its own serialisation, version 2 or more ==
-PASS | accept | real header 123: its own serialisation, version 4                  | cost    566 | true 
+PASS | accept | real header 123: its own serialisation, version 4                  | cost    576 | true 
 PASS | reject | version 1 header 123, mined so the relay's slices find valid work  | cost    388 | script is false 
-PASS | accept |   same header, TEST ONLY relay without the version check           | cost    576 | true 
+PASS | accept |   same header, TEST ONLY relay without the version check           | cost    586 | true 
 PASS | reject | size byte set to 1, mined again over the raw bytes                 | cost    370 | script is false 
-PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    536 | true 
+PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    546 | true 
 
 == relay_e_mainnet_v0: the cumulative work bytes must be the work's toBytes ==
 PASS | reject | work bytes zero-padded to 65,500 bytes                             | cost    415 | script is false 
 PASS | reject | work bytes with one extra leading 0x00                             | cost    415 | script is false 
-PASS | accept | work bytes exactly the work's toBytes                              | cost    565 | true 
-PASS | accept |   after that row, its child (124) is accepted                      | cost    566 | true 
+PASS | accept | work bytes exactly the work's toBytes                              | cost    575 | true 
+PASS | accept |   after that row, its child (124) is accepted                      | cost    576 | true 
 
 == relay_e_mainnet_v0: inside a period the decoded difficulty is compared, not nBits ==
-PASS | accept | parent 122 recorded under 0x02138801 (also 5000), the real 123 (0x02138800) | cost    565 | true 
+PASS | accept | parent 122 recorded under 0x02138801 (also 5000), the real 123 (0x02138800) | cost    575 | true 
 PASS | reject | parent 122 recorded at 5001 (another difficulty), the real 123 refused | cost    381 | script is false 
-PASS | accept | mined 123' with nBits 0x02138801 (5000) on the real 122, mid-period | cost    563 | true 
-PASS | accept |   then its child 124' with the canonical 0x02138800                | cost    570 | true 
-PASS | accept | after the boundary: mined 129' with 0x021d4c01 (7500) on the real 128 | cost    588 | true 
-PASS | accept |   then its child 130' with the canonical 0x021d4c00                | cost    570 | true 
+PASS | accept | mined 123' with nBits 0x02138801 (5000) on the real 122, mid-period | cost    573 | true 
+PASS | accept |   then its child 124' with the canonical 0x02138800                | cost    580 | true 
+PASS | accept | after the boundary: mined 129' with 0x021d4c01 (7500) on the real 128 | cost    598 | true 
+PASS | accept |   then its child 130' with the canonical 0x021d4c00                | cost    580 | true 
 
 == relay_e_mainnet_v0: the header bytes must be its own serialisation, version 2 or more ==
-PASS | accept | real header 123: its own serialisation, version 4                  | cost    565 | true 
+PASS | accept | real header 123: its own serialisation, version 4                  | cost    575 | true 
 PASS | reject | version 1 header 123, mined so the relay's slices find valid work  | cost    388 | script is false 
-PASS | accept |   same header, TEST ONLY relay without the version check           | cost    575 | true 
+PASS | accept |   same header, TEST ONLY relay without the version check           | cost    585 | true 
 PASS | reject | size byte set to 1, mined again over the raw bytes                 | cost    370 | script is false 
-PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    536 | true 
+PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    546 | true 
       version 1 header: version 1, serialises back to itself true; size byte 1 header: serialises back to itself false
 
 == The two relays do not accept each other's chain ==
 PASS | reject | Relay E given a real Ergo header (valid under Ergo's rule only)    | cost    338 | script is false 
-PASS | accept | Relay Y given the same Ergo header                                 | cost    499 | true 
+PASS | accept | Relay Y given the same Ergo header                                 | cost    509 | true 
 PASS | reject | Relay Y given a real YOLO header (valid under YOLO's rule only)    | cost    275 | script is false 
 
 == Proof-of-work height (1527810 + height / 32) and the table size schedule ==
@@ -581,40 +612,40 @@ PASS | holds  | N first changes at height 262080 (pow height 1536000, N 16957909
 PASS | holds  | largest pow height (height 2^31 - 1) is 68636673, inside an Int    |
 
 == Relay E across a change of N: test chain mined with POW_OFFSET 1587197, TEST-ONLY relay ==
-PASS | accept | test relay: extend (91, pow height 1587199, N 169579095)           | cost    566 | true 
-PASS | accept | test relay: extend (92, pow height 1587199, N 169579095)           | cost    575 | true 
-PASS | accept | test relay: extend (93, pow height 1587199, N 169579095)           | cost    575 | true 
-PASS | accept | test relay: extend (94, pow height 1587199, N 169579095)           | cost    578 | true 
-PASS | accept | test relay: extend (95, pow height 1587199, N 169579095)           | cost    578 | true 
-PASS | accept | test relay: extend (96, pow height 1587200, N 178057950)  <- N changes here | cost    578 | true 
-PASS | accept | test relay: extend (97, pow height 1587200, N 178057950)           | cost    583 | true 
-PASS | accept | test relay: extend (98, pow height 1587200, N 178057950)           | cost    581 | true 
-PASS | accept | test relay: extend (99, pow height 1587200, N 178057950)           | cost    581 | true 
-PASS | accept | test relay: extend (100, pow height 1587200, N 178057950)          | cost    587 | true 
-PASS | accept | test relay: extend (101, pow height 1587200, N 178057950)          | cost    587 | true 
+PASS | accept | test relay: extend (91, pow height 1587199, N 169579095)           | cost    576 | true 
+PASS | accept | test relay: extend (92, pow height 1587199, N 169579095)           | cost    585 | true 
+PASS | accept | test relay: extend (93, pow height 1587199, N 169579095)           | cost    585 | true 
+PASS | accept | test relay: extend (94, pow height 1587199, N 169579095)           | cost    588 | true 
+PASS | accept | test relay: extend (95, pow height 1587199, N 169579095)           | cost    588 | true 
+PASS | accept | test relay: extend (96, pow height 1587200, N 178057950)  <- N changes here | cost    588 | true 
+PASS | accept | test relay: extend (97, pow height 1587200, N 178057950)           | cost    593 | true 
+PASS | accept | test relay: extend (98, pow height 1587200, N 178057950)           | cost    591 | true 
+PASS | accept | test relay: extend (99, pow height 1587200, N 178057950)           | cost    591 | true 
+PASS | accept | test relay: extend (100, pow height 1587200, N 178057950)          | cost    597 | true 
+PASS | accept | test relay: extend (101, pow height 1587200, N 178057950)          | cost    597 | true 
 PASS | reject | test relay reading one entry low: header 96 against N 169579095    | cost    340 | script is false 
 PASS | reject | test relay reading one entry high: header 95 against N 178057950   | cost    340 | script is false 
 PASS | reject | shipped relay_e_v0 (POW_OFFSET 1527810) given header 96            | cost    338 | script is false 
-PASS | accept | test relay, mainnet variant: extend 95 to 96, across the change    | cost    563 | true 
+PASS | accept | test relay, mainnet variant: extend 95 to 96, across the change    | cost    573 | true 
 PASS | reject | shipped relay_e_mainnet_v0 given header 96                         | cost    338 | script is false 
 
-TOTAL: 93 passed, 0 failed
+TOTAL: 102 passed, 0 failed
 
 
 ==============================================================================
 Batch relays: harness cases, cost and size from a relay holding one header
 ==============================================================================
 
-relay_y_batch_v0 tree: 876 bytes; relay_e_batch_v0 tree: 1688 bytes
+relay_y_batch_v0 tree: 884 bytes; relay_e_batch_v0 tree: 1696 bytes
 
 == Relay Y batch: the real fork ==
-PASS | accept | batch of 2: extend the tip to the block that later lost            | cost    988 | true 
-PASS | accept | batch of 1: side branch of equal work, tip stays                   | cost    632 | true 
+PASS | accept | batch of 2: extend the tip to the block that later lost            | cost    998 | true 
+PASS | accept | batch of 1: side branch of equal work, tip stays                   | cost    642 | true 
 PASS | reject |   same, but the output claims the tip moved                        | cost    549 | script is false 
-PASS | accept | batch of 3 on the side branch: heavier, the tip switches           | cost   1361 | true 
+PASS | accept | batch of 3 on the side branch: heavier, the tip switches           | cost   1371 | true 
       best-chain tree after the switch holds exactly the six main-chain headers: yes
 PASS | reject |   same batch, but the output keeps the old tip                     | cost   1272 | script is false 
-PASS | accept | batch of 1: the second real orphan, tip stays                      | cost    636 | true 
+PASS | accept | batch of 1: the second real orphan, tip stays                      | cost    646 | true 
 
 == Relay Y batch: refusals ==
 PASS | reject | bad work: nonce changed by one bit (batch of 1)                    | cost    334 | script is false 
@@ -629,29 +660,29 @@ PASS | reject | cumulative work overstated on header 2 of 2                     
 PASS | reject | cumulative work overstated on header 1 of 2 only                   | cost    442 | script is false 
 PASS | reject | chain-tree digest list lies about header 1 of 2                    | cost    489 | script is false 
 PASS | reject | all-headers tree on the output left unchanged                      | cost    876 | script is false 
-PASS | reject | output moved to another script                                     | cost    940 | script is false 
-PASS | accept | relayer takes the reward once (allowed)                            | cost    988 | true 
-PASS | reject | relayer takes the reward twice in one batch                        | cost    979 | script is false 
-PASS | reject | output creation height 81 blocks old                               | cost    988 | script is false 
-PASS | accept | first parent 720 below the tip                                     | cost    974 | true 
-PASS | accept | first parent 721 below the tip (no limit: a deep fork can still be answered) | cost    974 | true 
-PASS | accept | first parent 1,000,000 below the tip                               | cost    974 | true 
-PASS | accept | MIN_DIFF equal to the last header's difficulty: reward paid        | cost    988 | true 
-PASS | reject | MIN_DIFF one above the last header's difficulty: reward refused    | cost    974 | script is false 
-PASS | accept |   same batch without the reward: still accepted                    | cost    983 | true 
+PASS | reject | output moved to another script                                     | cost    942 | script is false 
+PASS | accept | relayer takes the reward once (allowed)                            | cost    998 | true 
+PASS | reject | relayer takes the reward twice in one batch                        | cost    981 | script is false 
+PASS | reject | output creation height 81 blocks old                               | cost    990 | script is false 
+PASS | accept | first parent 720 below the tip                                     | cost    984 | true 
+PASS | accept | first parent 721 below the tip (no limit: a deep fork can still be answered) | cost    984 | true 
+PASS | accept | first parent 1,000,000 below the tip                               | cost    984 | true 
+PASS | accept | MIN_DIFF equal to the last header's difficulty: reward paid        | cost    998 | true 
+PASS | reject | MIN_DIFF one above the last header's difficulty: reward refused    | cost    976 | script is false 
+PASS | accept |   same batch without the reward: still accepted                    | cost    993 | true 
 
 == Relay Y batch: difficulty, real Ergo headers across a real change ==
-PASS | accept | batch of 8 across the real change at 1924993                       | cost   3126 | true 
-PASS | accept | boundary inside a batch, up 1.498x                                 | cost   1719 | true 
+PASS | accept | batch of 8 across the real change at 1924993                       | cost   3136 | true 
+PASS | accept | boundary inside a batch, up 1.498x                                 | cost   1729 | true 
 PASS | reject | boundary inside a batch, up 1.502x                                 | cost    512 | script is false 
 PASS | reject | boundary inside a batch, down 0.4995x                              | cost    527 | script is false 
 PASS | reject | change inside a period, in the middle of a batch                   | cost    579 | script is false 
 PASS | reject | parent one mantissa step above (nBits + 1), first of a batch inside a period | cost    579 | script is false 
       TEST ONLY relay without the proof-of-work check; n0 = 0x06377300, alt = 0x07003773, both 60967060766720
-PASS | accept | TEST ONLY: header 0 carrying alt, parent recorded under n0 (same difficulty) | cost    567 | true 
-PASS | accept | TEST ONLY: header 0 carrying n0, parent recorded under alt         | cost    567 | true 
-PASS | accept | TEST ONLY: header 1 carrying alt after header 0 under n0           | cost    847 | true 
-PASS | accept | TEST ONLY: header 1 carrying n0 after header 0 under alt           | cost    847 | true 
+PASS | accept | TEST ONLY: header 0 carrying alt, parent recorded under n0 (same difficulty) | cost    577 | true 
+PASS | accept | TEST ONLY: header 0 carrying n0, parent recorded under alt         | cost    577 | true 
+PASS | accept | TEST ONLY: header 1 carrying alt after header 0 under n0           | cost    857 | true 
+PASS | accept | TEST ONLY: header 1 carrying n0 after header 0 under alt           | cost    857 | true 
 PASS | reject | TEST ONLY control: header 0, parent recorded under n0 + 0x100 (another difficulty) | cost    315 | script is false 
 PASS | reject | TEST ONLY control: header 1 under n0 + 0x100 after header 0 under n0 | cost    542 | script is false 
 
@@ -659,29 +690,35 @@ PASS | reject | TEST ONLY control: header 1 under n0 + 0x100 after header 0 unde
 PASS | reject | header 1 of 1: work bytes zero-padded to 65,500 bytes              | cost    401 | script is false 
 PASS | reject | header 2 of 2: one extra leading 0x00                              | cost    701 | script is false 
 PASS | reject | header 1 of 2: one extra leading 0x00                              | cost    440 | script is false 
-PASS | accept | work bytes exactly the work's toBytes                              | cost    637 | true 
-PASS | accept |   after that row, its child (1924818) in the next batch            | cost    644 | true 
+PASS | accept | work bytes exactly the work's toBytes                              | cost    647 | true 
+PASS | accept |   after that row, its child (1924818) in the next batch            | cost    654 | true 
 
 == Relay Y batch: the header bytes must be its own serialisation, version 2 or more ==
-PASS | accept | real headers 1924817, 1924818: their own serialisation, version 4  | cost    988 | true 
+PASS | accept | real headers 1924817, 1924818: their own serialisation, version 4  | cost    998 | true 
 PASS | reject | header 2 of 2 with its ignored size byte set to 1 (same work, another id) | cost    661 | script is false 
-PASS | accept |   same batch, TEST ONLY relay without the serialisation check      | cost    923 | true 
+PASS | accept |   same batch, TEST ONLY relay without the serialisation check      | cost    933 | true 
 PASS | reject | header 2 of 2 with its miner key 0x00 ++ 32 bytes (same work)      | cost    661 | script is false 
-PASS | accept |   same batch, TEST ONLY relay without the serialisation check      | cost    923 | true 
+PASS | accept |   same batch, TEST ONLY relay without the serialisation check      | cost    933 | true 
+
+== Relay Y batch: no register above R8 on the output ==
+PASS | reject | tip moves, output's R9 set to 1,000 bytes                          | cost    998 | script is false 
+PASS | reject | tip moves, output's R9 set to a Long                               | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
+PASS | reject | side branch, tip stays, output's R9 set to 1,000 bytes             | cost    642 | script is false 
+PASS | reject | side branch, tip stays, output's R9 set to a Long                  | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
 
 == Relay E batch: real YOLO headers ==
-PASS | accept | batch of 11 across the real change at 129                          | cost   4827 | true 
+PASS | accept | batch of 11 across the real change at 129                          | cost   4837 | true 
 PASS | reject | bad header in the middle of a batch of 3                           | cost    786 | script is false 
 PASS | reject | bad header last in a batch of 2                                    | cost    747 | script is false 
 PASS | reject | batch that does not link                                           | cost    791 | script is false 
 PASS | reject | YOLO boundary inside a batch, up 1.502x                            | cost    608 | script is false 
-PASS | accept | Relay E batch: reward once, box holds 6 ERG                        | cost   1106 | true 
-PASS | accept | Relay E batch: reward when the box holds floor + reward            | cost   1106 | true 
-PASS | reject | Relay E batch: reward when the box holds one nano less             | cost   1097 | script is false 
-PASS | reject | Relay E batch: reward twice                                        | cost   1097 | script is false 
-PASS | reject | Relay E batch: MIN_DIFF one above the last header's difficulty, reward refused | cost   1091 | script is false 
-PASS | accept | Relay E batch:   same batch without the reward                     | cost   1100 | true 
-PASS | accept | Relay E batch: first parent 1,000,000 below the tip                | cost   1091 | true 
+PASS | accept | Relay E batch: reward once, box holds 6 ERG                        | cost   1116 | true 
+PASS | accept | Relay E batch: reward when the box holds floor + reward            | cost   1116 | true 
+PASS | reject | Relay E batch: reward when the box holds one nano less             | cost   1099 | script is false 
+PASS | reject | Relay E batch: reward twice                                        | cost   1099 | script is false 
+PASS | reject | Relay E batch: MIN_DIFF one above the last header's difficulty, reward refused | cost   1093 | script is false 
+PASS | accept | Relay E batch:   same batch without the reward                     | cost   1110 | true 
+PASS | accept | Relay E batch: first parent 1,000,000 below the tip                | cost   1101 | true 
 PASS | reject | Relay E batch given Ergo headers                                   | cost    434 | script is false 
 PASS | reject | Relay Y batch given YOLO headers                                   | cost    372 | script is false 
 
@@ -689,84 +726,90 @@ PASS | reject | Relay Y batch given YOLO headers                                
 PASS | reject | header 1 of 1: work bytes zero-padded to 65,500 bytes              | cost    459 | script is false 
 PASS | reject | header 2 of 2: one extra leading 0x00                              | cost    817 | script is false 
 PASS | reject | header 1 of 2: one extra leading 0x00                              | cost    498 | script is false 
-PASS | accept | work bytes exactly the work's toBytes                              | cost    699 | true 
-PASS | accept |   after that row, its child (124) in the next batch                | cost    700 | true 
+PASS | accept | work bytes exactly the work's toBytes                              | cost    709 | true 
+PASS | accept |   after that row, its child (124) in the next batch                | cost    710 | true 
 
 == Relay E batch: inside a period the decoded difficulty is compared, not nBits ==
-PASS | accept | parent 122 recorded under 0x02138801 (also 5000), the real 123, 124 | cost   1106 | true 
+PASS | accept | parent 122 recorded under 0x02138801 (also 5000), the real 123, 124 | cost   1116 | true 
 PASS | reject | parent 122 recorded at 5001 (another difficulty), the real 123 refused | cost    444 | script is false 
-PASS | accept | mined 123' with nBits 0x02138801 (5000) on the real 122, mid-period | cost    697 | true 
-PASS | accept |   then its child 124' (canonical 0x02138800) in the next batch     | cost    704 | true 
-PASS | accept | 123', 124' as one batch                                            | cost   1106 | true 
-PASS | accept | after the boundary: mined 129' with 0x021d4c01 (7500) on the real 128 | cost    722 | true 
-PASS | accept |   then its child 130' (canonical 0x021d4c00) in the next batch     | cost    704 | true 
-PASS | accept | the real 127, 128, then 129', 130': the boundary inside one batch  | cost   1950 | true 
+PASS | accept | mined 123' with nBits 0x02138801 (5000) on the real 122, mid-period | cost    707 | true 
+PASS | accept |   then its child 124' (canonical 0x02138800) in the next batch     | cost    714 | true 
+PASS | accept | 123', 124' as one batch                                            | cost   1116 | true 
+PASS | accept | after the boundary: mined 129' with 0x021d4c01 (7500) on the real 128 | cost    732 | true 
+PASS | accept |   then its child 130' (canonical 0x021d4c00) in the next batch     | cost    714 | true 
+PASS | accept | the real 127, 128, then 129', 130': the boundary inside one batch  | cost   1960 | true 
 
 == Relay E batch: the header bytes must be its own serialisation, version 2 or more ==
-PASS | accept | real headers 123, 124: their own serialisation, version 4          | cost   1106 | true 
+PASS | accept | real headers 123, 124: their own serialisation, version 4          | cost   1116 | true 
 PASS | reject | version 1 header 123, mined so the relay's slices find valid work  | cost    443 | script is false 
-PASS | accept |   same header, TEST ONLY relay without the version check           | cost    709 | true 
+PASS | accept |   same header, TEST ONLY relay without the version check           | cost    719 | true 
 PASS | reject | header 123 with its size byte set to 1, mined again over the raw bytes | cost    425 | script is false 
-PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    670 | true 
+PASS | accept |   same header, TEST ONLY relay without the serialisation check     | cost    680 | true 
+
+== Relay E batch: no register above R8 on the output ==
+PASS | reject | tip moves, output's R9 set to 1,000 bytes                          | cost   1116 | script is false 
+PASS | reject | tip moves, output's R9 set to a Long                               | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
+PASS | reject | tip stays (tip far ahead), output's R9 set to 1,000 bytes          | cost   1101 | script is false 
+PASS | reject | tip stays (tip far ahead), output's R9 set to a Long               | cost     -1 | error: InvalidType Cannot getReg[Coll[Byte]](9): invalid type of value TestValue(7) at id 
 
 == Relay E batch across a change of N: test chain mined with POW_OFFSET 1587197, TEST-ONLY relay ==
-PASS | accept | test relay: batch of 11 across the change of N at 96               | cost   4807 | true 
+PASS | accept | test relay: batch of 11 across the change of N at 96               | cost   4817 | true 
 PASS | reject | test relay reading one entry low: batch from 96                    | cost    590 | script is false 
 PASS | reject | test relay reading one entry high: batch up to 95                  | cost    552 | script is false 
 PASS | reject | shipped relay_e_batch_v0 given the batch across 96                 | cost    783 | script is false 
 
-CASES: 86 passed, 0 failed
+CASES: 94 passed, 0 failed
 
 == Cost and size ==
 P2PK input verify cost, measured: 403
 
 Relay Y batch on YOLO, Ergo mainnet headers (limits: transaction cost 1000000, size 98,304 bytes)
    N | script cost |   tx cost |  tx bytes | per header | fits
-   1 |         637 |     15740 |      2016 |       2016 | yes
-   5 |        2046 |     17149 |      3722 |        744 | yes
-  10 |        3812 |     18915 |      5985 |        598 | yes
-  20 |        7367 |     22470 |     10834 |        541 | yes
-  30 |       10945 |     26048 |     16126 |        537 | yes
-  50 |       18108 |     33211 |     26567 |        531 | yes
-  60 |       21706 |     36809 |     32099 |        534 | yes
-  70 |       25307 |     40410 |     37657 |        537 | yes
-  80 |       28919 |     44022 |     43291 |        541 | yes
-  90 |       32530 |     47633 |     48993 |        544 | yes
- 100 |       36142 |     51245 |     54695 |        546 | yes
- 110 |       39759 |     54862 |     60534 |        550 | yes
- 120 |       43377 |     58480 |     66441 |        553 | yes
- 130 |       47020 |     62123 |     72284 |        556 | yes
- 140 |       50646 |     65749 |     78157 |        558 | yes
- 150 |       54278 |     69381 |     84166 |        561 | yes
- 160 |       57913 |     73016 |     90245 |        564 | yes
- 170 |       61553 |     76656 |     96392 |        567 | yes
- 180 |       65184 |     80287 |    102367 |        568 | NO (true)
- 190 |       68826 |     83929 |    108550 |        571 | NO (true)
- 200 |       72463 |     87566 |    114628 |        573 | NO (true)
+   1 |         647 |     15750 |      2024 |       2024 | yes
+   5 |        2056 |     17159 |      3730 |        746 | yes
+  10 |        3822 |     18925 |      5993 |        599 | yes
+  20 |        7377 |     22480 |     10842 |        542 | yes
+  30 |       10955 |     26058 |     16134 |        537 | yes
+  50 |       18118 |     33221 |     26575 |        531 | yes
+  60 |       21716 |     36819 |     32107 |        535 | yes
+  70 |       25317 |     40420 |     37665 |        538 | yes
+  80 |       28929 |     44032 |     43299 |        541 | yes
+  90 |       32540 |     47643 |     49001 |        544 | yes
+ 100 |       36152 |     51255 |     54703 |        547 | yes
+ 110 |       39769 |     54872 |     60542 |        550 | yes
+ 120 |       43387 |     58490 |     66449 |        553 | yes
+ 130 |       47030 |     62133 |     72292 |        556 | yes
+ 140 |       50656 |     65759 |     78165 |        558 | yes
+ 150 |       54288 |     69391 |     84174 |        561 | yes
+ 160 |       57923 |     73026 |     90253 |        564 | yes
+ 170 |       61563 |     76666 |     96400 |        567 | yes
+ 180 |       65194 |     80297 |    102375 |        568 | NO (true)
+ 190 |       68836 |     83939 |    108558 |        571 | NO (true)
+ 200 |       72473 |     87576 |    114636 |        573 | NO (true)
 
 Relay E batch on Ergo, YOLO test-chain headers (limits: transaction cost 4900000, size 98,304 bytes)
    N | script cost |   tx cost |  tx bytes | per header | fits
-   1 |         697 |     17208 |      2811 |       2811 | yes
-   5 |        2335 |     18846 |      4483 |        896 | yes
-  10 |        4391 |     20902 |      6682 |        668 | yes
-  20 |        8526 |     25037 |     11437 |        571 | yes
-  30 |       12675 |     29186 |     16465 |        548 | yes
-  50 |       21028 |     37539 |     26932 |        538 | yes
-  60 |       25211 |     41722 |     32472 |        541 | yes
-  70 |       29389 |     45900 |     37943 |        542 | yes
-  80 |       33573 |     50084 |     43449 |        543 | yes
-  90 |       37763 |     54274 |     49015 |        544 | yes
- 100 |       41982 |     58493 |     54660 |        546 | yes
- 110 |       46181 |     62692 |     60552 |        550 | yes
- 120 |       50379 |     66890 |     66409 |        553 | yes
- 130 |       54580 |     71091 |     72270 |        555 | yes
- 140 |       58782 |     75293 |     78195 |        558 | yes
- 150 |       62982 |     79493 |     84086 |        560 | yes
- 160 |       67190 |     83701 |     89977 |        562 | yes
- 170 |       71419 |     87930 |     95766 |        563 | yes
- 180 |       75628 |     92139 |    101691 |        564 | NO (true)
- 190 |       79844 |     96355 |    107719 |        566 | NO (true)
- 200 |       84059 |    100570 |    113747 |        568 | NO (true)
+   1 |         707 |     17218 |      2819 |       2819 | yes
+   5 |        2345 |     18856 |      4491 |        898 | yes
+  10 |        4401 |     20912 |      6690 |        669 | yes
+  20 |        8536 |     25047 |     11445 |        572 | yes
+  30 |       12685 |     29196 |     16473 |        549 | yes
+  50 |       21038 |     37549 |     26940 |        538 | yes
+  60 |       25221 |     41732 |     32480 |        541 | yes
+  70 |       29399 |     45910 |     37951 |        542 | yes
+  80 |       33583 |     50094 |     43457 |        543 | yes
+  90 |       37773 |     54284 |     49023 |        544 | yes
+ 100 |       41992 |     58503 |     54668 |        546 | yes
+ 110 |       46191 |     62702 |     60560 |        550 | yes
+ 120 |       50389 |     66900 |     66417 |        553 | yes
+ 130 |       54590 |     71101 |     72278 |        555 | yes
+ 140 |       58792 |     75303 |     78203 |        558 | yes
+ 150 |       62992 |     79503 |     84094 |        560 | yes
+ 160 |       67200 |     83711 |     89985 |        562 | yes
+ 170 |       71429 |     87940 |     95774 |        563 | yes
+ 180 |       75638 |     92149 |    101699 |        564 | NO (true)
+ 190 |       79854 |     96365 |    107727 |        566 | NO (true)
+ 200 |       84069 |    100580 |    113755 |        568 | NO (true)
 
 
 ==============================================================================
@@ -776,100 +819,100 @@ Relay Y batch: cost and size by headers already held
 
 Relay Y batch on YOLO (Ergo headers): transaction cost limit 1000000, size limit 98,304 bytes
    K held |    N | script cost |  tx cost | tx bytes | bytes/hdr | fits
-        1 |    1 |         642 |    15745 |     2056 |      2056 | yes
-        1 |    5 |        2058 |    17161 |     3901 |       780 | yes
-        1 |   10 |        3829 |    18932 |     6169 |       616 | yes
-        1 |   20 |        7398 |    22501 |    11084 |       554 | yes
-        1 |   30 |       10981 |    26084 |    16148 |       538 | yes
-        1 |   40 |       14567 |    29670 |    21340 |       533 | yes
-        1 |   50 |       18157 |    33260 |    26609 |       532 | yes
-        1 |   60 |       21761 |    36864 |    32014 |       533 | yes
-        1 |   70 |       25368 |    40471 |    37548 |       536 | yes
-        1 |   80 |       28984 |    44087 |    43192 |       539 | yes
-        1 |   90 |       32607 |    47710 |    48938 |       543 | yes
-        1 |  100 |       36233 |    51336 |    54719 |       547 | yes
-        1 |  110 |       39860 |    54963 |    60601 |       550 | yes
-        1 |  120 |       43488 |    58591 |    66484 |       554 | yes
-        1 |  130 |       47149 |    62252 |    72508 |       557 | yes
-        1 |  140 |       50788 |    65891 |    78391 |       559 | yes
-        1 |  150 |       54426 |    69529 |    84342 |       562 | yes
-        1 |  160 |       58067 |    73170 |    90361 |       564 | yes
-        1 |  170 |       61711 |    76814 |    96381 |       566 | yes
+        1 |    1 |         652 |    15755 |     2064 |      2064 | yes
+        1 |    5 |        2068 |    17171 |     3909 |       781 | yes
+        1 |   10 |        3839 |    18942 |     6177 |       617 | yes
+        1 |   20 |        7408 |    22511 |    11092 |       554 | yes
+        1 |   30 |       10991 |    26094 |    16156 |       538 | yes
+        1 |   40 |       14577 |    29680 |    21348 |       533 | yes
+        1 |   50 |       18167 |    33270 |    26617 |       532 | yes
+        1 |   60 |       21771 |    36874 |    32022 |       533 | yes
+        1 |   70 |       25378 |    40481 |    37556 |       536 | yes
+        1 |   80 |       28994 |    44097 |    43200 |       540 | yes
+        1 |   90 |       32617 |    47720 |    48946 |       543 | yes
+        1 |  100 |       36243 |    51346 |    54727 |       547 | yes
+        1 |  110 |       39870 |    54973 |    60609 |       550 | yes
+        1 |  120 |       43498 |    58601 |    66492 |       554 | yes
+        1 |  130 |       47159 |    62262 |    72516 |       557 | yes
+        1 |  140 |       50798 |    65901 |    78399 |       559 | yes
+        1 |  150 |       54436 |    69539 |    84350 |       562 | yes
+        1 |  160 |       58077 |    73180 |    90369 |       564 | yes
+        1 |  170 |       61721 |    76824 |    96389 |       566 | yes
         1 | largest N that fits: 170
-     1000 |    1 |         700 |    15803 |     2969 |      2969 | yes
-     1000 |    5 |        2267 |    17370 |     7120 |      1424 | yes
-     1000 |   10 |        4207 |    19310 |    11739 |      1173 | yes
-     1000 |   20 |        8101 |    23204 |    21402 |      1070 | yes
-     1000 |   30 |       11982 |    27085 |    30745 |      1024 | yes
-     1000 |   40 |       15848 |    30951 |    39478 |       986 | yes
-     1000 |   50 |       19691 |    34794 |    47596 |       951 | yes
-     1000 |   60 |       23559 |    38662 |    56462 |       941 | yes
-     1000 |   70 |       27422 |    42525 |    65209 |       931 | yes
-     1000 |   80 |       31292 |    46395 |    73991 |       924 | yes
-     1000 |   90 |       35147 |    50250 |    82480 |       916 | yes
-     1000 |  100 |       39013 |    54116 |    91279 |       912 | yes
-     1000 |  110 |       42870 |    57973 |    99790 |       907 | no: over 98,304 bytes
-     1000 |  120 |       46700 |    61803 |   107527 |       896 | no: over 98,304 bytes
-     1000 |  130 |       50559 |    65662 |   115316 |       887 | no: over 98,304 bytes
-     1000 |  140 |       54416 |    69519 |   123791 |       884 | no: over 98,304 bytes
-     1000 |  150 |       58250 |    73353 |   131622 |       877 | no: over 98,304 bytes
-     1000 |  160 |       62093 |    77196 |   139691 |       873 | no: over 98,304 bytes
-     1000 |  170 |       65943 |    81046 |   147982 |       870 | no: over 98,304 bytes
+     1000 |    1 |         710 |    15813 |     2977 |      2977 | yes
+     1000 |    5 |        2277 |    17380 |     7128 |      1425 | yes
+     1000 |   10 |        4217 |    19320 |    11747 |      1174 | yes
+     1000 |   20 |        8111 |    23214 |    21410 |      1070 | yes
+     1000 |   30 |       11992 |    27095 |    30753 |      1025 | yes
+     1000 |   40 |       15858 |    30961 |    39486 |       987 | yes
+     1000 |   50 |       19701 |    34804 |    47604 |       952 | yes
+     1000 |   60 |       23569 |    38672 |    56470 |       941 | yes
+     1000 |   70 |       27432 |    42535 |    65217 |       931 | yes
+     1000 |   80 |       31302 |    46405 |    73999 |       924 | yes
+     1000 |   90 |       35157 |    50260 |    82488 |       916 | yes
+     1000 |  100 |       39023 |    54126 |    91287 |       912 | yes
+     1000 |  110 |       42880 |    57983 |    99798 |       907 | no: over 98,304 bytes
+     1000 |  120 |       46710 |    61813 |   107535 |       896 | no: over 98,304 bytes
+     1000 |  130 |       50569 |    65672 |   115324 |       887 | no: over 98,304 bytes
+     1000 |  140 |       54426 |    69529 |   123799 |       884 | no: over 98,304 bytes
+     1000 |  150 |       58260 |    73363 |   131630 |       877 | no: over 98,304 bytes
+     1000 |  160 |       62103 |    77206 |   139699 |       873 | no: over 98,304 bytes
+     1000 |  170 |       65953 |    81056 |   147990 |       870 | no: over 98,304 bytes
      1000 | largest N that fits: 100
-   100000 |    1 |         748 |    15851 |     3754 |      3754 | yes
-   100000 |    5 |        2441 |    17544 |     9986 |      1997 | yes
-   100000 |   10 |        4527 |    19630 |    16823 |      1682 | yes
-   100000 |   20 |        8717 |    23820 |    30937 |      1546 | yes
-   100000 |   30 |       12898 |    28001 |    44815 |      1493 | yes
-   100000 |   40 |       17078 |    32181 |    58526 |      1463 | yes
-   100000 |   50 |       21233 |    36336 |    71522 |      1430 | yes
-   100000 |   60 |       25397 |    40500 |    84788 |      1413 | yes
-   100000 |   70 |       29566 |    44669 |    98260 |      1403 | yes
-   100000 |   80 |       33726 |    48829 |   111558 |      1394 | no: over 98,304 bytes
-   100000 |   90 |       37883 |    52986 |   124653 |      1385 | no: over 98,304 bytes
-   100000 |  100 |       42045 |    57148 |   137917 |      1379 | no: over 98,304 bytes
-   100000 |  110 |       46206 |    61309 |   151181 |      1374 | no: over 98,304 bytes
-   100000 |  120 |       50348 |    65451 |   163765 |      1364 | no: over 98,304 bytes
-   100000 |  130 |       54525 |    69628 |   176697 |      1359 | no: over 98,304 bytes
-   100000 |  140 |       58700 |    73803 |   190305 |      1359 | no: over 98,304 bytes
-   100000 |  150 |       62850 |    77953 |   203233 |      1354 | no: over 98,304 bytes
+   100000 |    1 |         758 |    15861 |     3762 |      3762 | yes
+   100000 |    5 |        2451 |    17554 |     9994 |      1998 | yes
+   100000 |   10 |        4537 |    19640 |    16831 |      1683 | yes
+   100000 |   20 |        8727 |    23830 |    30945 |      1547 | yes
+   100000 |   30 |       12908 |    28011 |    44823 |      1494 | yes
+   100000 |   40 |       17088 |    32191 |    58534 |      1463 | yes
+   100000 |   50 |       21243 |    36346 |    71530 |      1430 | yes
+   100000 |   60 |       25407 |    40510 |    84796 |      1413 | yes
+   100000 |   70 |       29576 |    44679 |    98268 |      1403 | yes
+   100000 |   80 |       33736 |    48839 |   111566 |      1394 | no: over 98,304 bytes
+   100000 |   90 |       37893 |    52996 |   124661 |      1385 | no: over 98,304 bytes
+   100000 |  100 |       42055 |    57158 |   137925 |      1379 | no: over 98,304 bytes
+   100000 |  110 |       46216 |    61319 |   151189 |      1374 | no: over 98,304 bytes
+   100000 |  120 |       50358 |    65461 |   163773 |      1364 | no: over 98,304 bytes
+   100000 |  130 |       54535 |    69638 |   176705 |      1359 | no: over 98,304 bytes
+   100000 |  140 |       58710 |    73813 |   190313 |      1359 | no: over 98,304 bytes
+   100000 |  150 |       62860 |    77963 |   203241 |      1354 | no: over 98,304 bytes
    100000 |  160 |           - |        - |        - |         - | no: the all-headers proof is 65949 bytes, over the 65,535 a byte collection may hold
    100000 |  170 |           - |        - |        - |         - | no: the all-headers proof is 69992 bytes, over the 65,535 a byte collection may hold
    100000 | largest N that fits: 70
-   262800 |    1 |         758 |    15861 |     3856 |      3856 | yes
-   262800 |    5 |        2469 |    17572 |    10190 |      2038 | yes
-   262800 |   10 |        4591 |    19694 |    17471 |      1747 | yes
-   262800 |   20 |        8861 |    23964 |    32918 |      1645 | yes
-   262800 |   30 |       13112 |    28215 |    47754 |      1591 | yes
-   262800 |   40 |       17348 |    32451 |    62181 |      1554 | yes
-   262800 |   50 |       21567 |    36670 |    76064 |      1521 | yes
-   262800 |   60 |       25807 |    40910 |    90525 |      1508 | yes
-   262800 |   70 |       30036 |    45139 |   104713 |      1495 | no: over 98,304 bytes
-   262800 |   80 |       34272 |    49375 |   119174 |      1489 | no: over 98,304 bytes
-   262800 |   90 |       38511 |    53614 |   133567 |      1484 | no: over 98,304 bytes
-   262800 |  100 |       42749 |    57852 |   148062 |      1480 | no: over 98,304 bytes
-   262800 |  110 |       46986 |    62089 |   162319 |      1475 | no: over 98,304 bytes
-   262800 |  120 |       51216 |    66319 |   176441 |      1470 | no: over 98,304 bytes
-   262800 |  130 |       55463 |    70566 |   190396 |      1464 | no: over 98,304 bytes
+   262800 |    1 |         768 |    15871 |     3864 |      3864 | yes
+   262800 |    5 |        2479 |    17582 |    10198 |      2039 | yes
+   262800 |   10 |        4601 |    19704 |    17479 |      1747 | yes
+   262800 |   20 |        8871 |    23974 |    32926 |      1646 | yes
+   262800 |   30 |       13122 |    28225 |    47762 |      1592 | yes
+   262800 |   40 |       17358 |    32461 |    62189 |      1554 | yes
+   262800 |   50 |       21577 |    36680 |    76072 |      1521 | yes
+   262800 |   60 |       25817 |    40920 |    90533 |      1508 | yes
+   262800 |   70 |       30046 |    45149 |   104721 |      1496 | no: over 98,304 bytes
+   262800 |   80 |       34282 |    49385 |   119182 |      1489 | no: over 98,304 bytes
+   262800 |   90 |       38521 |    53624 |   133575 |      1484 | no: over 98,304 bytes
+   262800 |  100 |       42759 |    57862 |   148070 |      1480 | no: over 98,304 bytes
+   262800 |  110 |       46996 |    62099 |   162327 |      1475 | no: over 98,304 bytes
+   262800 |  120 |       51226 |    66329 |   176449 |      1470 | no: over 98,304 bytes
+   262800 |  130 |       55473 |    70576 |   190404 |      1464 | no: over 98,304 bytes
    262800 |  140 |           - |        - |        - |         - | no: the all-headers proof is 66015 bytes, over the 65,535 a byte collection may hold
    262800 |  150 |           - |        - |        - |         - | no: the all-headers proof is 70027 bytes, over the 65,535 a byte collection may hold
    262800 |  160 |           - |        - |        - |         - | no: the all-headers proof is 74105 bytes, over the 65,535 a byte collection may hold
    262800 |  170 |           - |        - |        - |         - | no: the all-headers proof is 78524 bytes, over the 65,535 a byte collection may hold
    262800 | largest N that fits: 60
-  1051200 |    1 |         770 |    15873 |     3992 |      3992 | yes
-  1051200 |    5 |        2511 |    17614 |    10838 |      2167 | yes
-  1051200 |   10 |        4673 |    19776 |    18868 |      1886 | yes
-  1051200 |   20 |        9027 |    24130 |    35712 |      1785 | yes
-  1051200 |   30 |       13362 |    28465 |    52149 |      1738 | yes
-  1051200 |   40 |       17678 |    32781 |    67836 |      1695 | yes
-  1051200 |   50 |       21975 |    37078 |    82979 |      1659 | yes
-  1051200 |   60 |       26303 |    41406 |    99041 |      1650 | no: over 98,304 bytes
-  1051200 |   70 |       30608 |    45711 |   114491 |      1635 | no: over 98,304 bytes
-  1051200 |   80 |       34930 |    50033 |   130314 |      1628 | no: over 98,304 bytes
-  1051200 |   90 |       39247 |    54350 |   146036 |      1622 | no: over 98,304 bytes
-  1051200 |  100 |       43565 |    58668 |   161792 |      1617 | no: over 98,304 bytes
-  1051200 |  110 |       47872 |    62975 |   177207 |      1610 | no: over 98,304 bytes
-  1051200 |  120 |       52166 |    67269 |   192282 |      1602 | no: over 98,304 bytes
+  1051200 |    1 |         780 |    15883 |     4000 |      4000 | yes
+  1051200 |    5 |        2521 |    17624 |    10846 |      2169 | yes
+  1051200 |   10 |        4683 |    19786 |    18876 |      1887 | yes
+  1051200 |   20 |        9037 |    24140 |    35720 |      1786 | yes
+  1051200 |   30 |       13372 |    28475 |    52157 |      1738 | yes
+  1051200 |   40 |       17688 |    32791 |    67844 |      1696 | yes
+  1051200 |   50 |       21985 |    37088 |    82987 |      1659 | yes
+  1051200 |   60 |       26313 |    41416 |    99049 |      1650 | no: over 98,304 bytes
+  1051200 |   70 |       30618 |    45721 |   114499 |      1635 | no: over 98,304 bytes
+  1051200 |   80 |       34940 |    50043 |   130322 |      1629 | no: over 98,304 bytes
+  1051200 |   90 |       39257 |    54360 |   146044 |      1622 | no: over 98,304 bytes
+  1051200 |  100 |       43575 |    58678 |   161800 |      1618 | no: over 98,304 bytes
+  1051200 |  110 |       47882 |    62985 |   177215 |      1611 | no: over 98,304 bytes
+  1051200 |  120 |       52176 |    67279 |   192290 |      1602 | no: over 98,304 bytes
   1051200 |  130 |           - |        - |        - |         - | no: the all-headers proof is 69957 bytes, over the 65,535 a byte collection may hold
   1051200 |  140 |           - |        - |        - |         - | no: the all-headers proof is 75263 bytes, over the 65,535 a byte collection may hold
   1051200 |  150 |           - |        - |        - |         - | no: the all-headers proof is 79922 bytes, over the 65,535 a byte collection may hold
@@ -885,39 +928,39 @@ Relay E batch: cost and size by headers already held
 
 Relay E batch on Ergo (YOLO headers): transaction cost limit 4900000, size limit 98,304 bytes
    K held |    N | script cost |  tx cost | tx bytes | bytes/hdr | fits
-        1 |    1 |         700 |    17211 |     2848 |      2848 | yes
-        1 |    5 |        2347 |    18858 |     4660 |       932 | yes
-        1 |   10 |        4412 |    20923 |     6949 |       694 | yes
-        1 |   20 |        8560 |    25071 |    11704 |       585 | yes
-        1 |   30 |       12722 |    29233 |    16766 |       558 | yes
-        1 |   40 |       16922 |    33433 |    22034 |       550 | yes
-        1 |   50 |       21106 |    37617 |    27403 |       548 | yes
-        1 |   60 |       25291 |    41802 |    32807 |       546 | yes
-        1 |   70 |       29477 |    45988 |    38278 |       546 | yes
-        1 |   80 |       33674 |    50185 |    43852 |       548 | yes
-        1 |   90 |       37874 |    54385 |    49418 |       549 | yes
-        1 |  100 |       42103 |    58614 |    55063 |       550 | yes
-        1 |  110 |       46312 |    62823 |    60920 |       553 | yes
-        1 |  120 |       50518 |    67029 |    66777 |       556 | yes
-        1 |  130 |       54725 |    71236 |    72570 |       558 | yes
-        1 |  140 |       58937 |    75448 |    78495 |       560 | yes
-        1 |  150 |       63155 |    79666 |    84489 |       563 | yes
-        1 |  160 |       67379 |    83890 |    90482 |       565 | yes
-        1 |  170 |       71626 |    88137 |    96408 |       567 | yes
+        1 |    1 |         710 |    17221 |     2856 |      2856 | yes
+        1 |    5 |        2357 |    18868 |     4668 |       933 | yes
+        1 |   10 |        4422 |    20933 |     6957 |       695 | yes
+        1 |   20 |        8570 |    25081 |    11712 |       585 | yes
+        1 |   30 |       12732 |    29243 |    16774 |       559 | yes
+        1 |   40 |       16932 |    33443 |    22042 |       551 | yes
+        1 |   50 |       21116 |    37627 |    27411 |       548 | yes
+        1 |   60 |       25301 |    41812 |    32815 |       546 | yes
+        1 |   70 |       29487 |    45998 |    38286 |       546 | yes
+        1 |   80 |       33684 |    50195 |    43860 |       548 | yes
+        1 |   90 |       37884 |    54395 |    49426 |       549 | yes
+        1 |  100 |       42113 |    58624 |    55071 |       550 | yes
+        1 |  110 |       46322 |    62833 |    60928 |       553 | yes
+        1 |  120 |       50528 |    67039 |    66785 |       556 | yes
+        1 |  130 |       54735 |    71246 |    72578 |       558 | yes
+        1 |  140 |       58947 |    75458 |    78503 |       560 | yes
+        1 |  150 |       63165 |    79676 |    84497 |       563 | yes
+        1 |  160 |       67389 |    83900 |    90490 |       565 | yes
+        1 |  170 |       71636 |    88147 |    96416 |       567 | yes
         1 | largest N that fits: 170
-  1051200 |    1 |         826 |    17337 |     4750 |      4750 | yes
-  1051200 |    5 |        2816 |    19327 |    12044 |      2408 | yes
-  1051200 |   10 |        5283 |    21794 |    20482 |      2048 | yes
-  1051200 |   20 |       10190 |    26701 |    36440 |      1822 | yes
-  1051200 |   30 |       15102 |    31613 |    52602 |      1753 | yes
-  1051200 |   40 |       20024 |    36535 |    68255 |      1706 | yes
-  1051200 |   50 |       24946 |    41457 |    84723 |      1694 | yes
-  1051200 |   60 |       29849 |    46360 |   100681 |      1678 | no: over 98,304 bytes
-  1051200 |   70 |       34739 |    51250 |   116061 |      1658 | no: over 98,304 bytes
-  1051200 |   80 |       39640 |    56151 |   131848 |      1648 | no: over 98,304 bytes
-  1051200 |   90 |       44532 |    61043 |   147500 |      1638 | no: over 98,304 bytes
-  1051200 |  100 |       49453 |    65964 |   163053 |      1630 | no: over 98,304 bytes
-  1051200 |  110 |       54354 |    70865 |   178953 |      1626 | no: over 98,304 bytes
+  1051200 |    1 |         836 |    17347 |     4758 |      4758 | yes
+  1051200 |    5 |        2826 |    19337 |    12052 |      2410 | yes
+  1051200 |   10 |        5293 |    21804 |    20490 |      2049 | yes
+  1051200 |   20 |       10200 |    26711 |    36448 |      1822 | yes
+  1051200 |   30 |       15112 |    31623 |    52610 |      1753 | yes
+  1051200 |   40 |       20034 |    36545 |    68263 |      1706 | yes
+  1051200 |   50 |       24956 |    41467 |    84731 |      1694 | yes
+  1051200 |   60 |       29859 |    46370 |   100689 |      1678 | no: over 98,304 bytes
+  1051200 |   70 |       34749 |    51260 |   116069 |      1658 | no: over 98,304 bytes
+  1051200 |   80 |       39650 |    56161 |   131856 |      1648 | no: over 98,304 bytes
+  1051200 |   90 |       44542 |    61053 |   147508 |      1638 | no: over 98,304 bytes
+  1051200 |  100 |       49463 |    65974 |   163061 |      1630 | no: over 98,304 bytes
+  1051200 |  110 |       54364 |    70875 |   178961 |      1626 | no: over 98,304 bytes
   1051200 |  120 |           - |        - |        - |         - | no: the all-headers proof is 66662 bytes, over the 65,535 a byte collection may hold
   1051200 |  130 |           - |        - |        - |         - | no: the all-headers proof is 71730 bytes, over the 65,535 a byte collection may hold
   1051200 |  140 |           - |        - |        - |         - | no: the all-headers proof is 76798 bytes, over the 65,535 a byte collection may hold

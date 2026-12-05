@@ -10,7 +10,7 @@
 // Run:  scala-cli --power run --server=false --offline RelayHarness.scala -- <dir with the .es files> <fork headers> <boundary headers> [state proofs]
 
 import org.ergoplatform._
-import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R6, R7, R8}
+import org.ergoplatform.ErgoBox.{NonMandatoryRegisterId, R4, R5, R6, R7, R8, R9}
 import scorex.crypto.authds.{ADKey, ADValue}
 import scorex.crypto.authds.avltree.batch.{BatchAVLProver, Insert, Lookup}
 import scorex.crypto.hash.{Blake2b256, Digest32}
@@ -62,6 +62,9 @@ object RelayHarness {
   def unhex(s: String): Array[Byte] = s.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
   def long8(l: Long): Array[Byte] = java.nio.ByteBuffer.allocate(8).putLong(l).array()
   def coll(b: Array[Byte]): Coll[Byte] = Colls.fromArray(b)
+  // A register above those a contract fills, set on its successor by a spender: 1,000 bytes, or a value of another type.
+  def spareBytes(r: NonMandatoryRegisterId): Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]] = Map(r -> ByteArrayConstant(Array.fill[Byte](1000)(7.toByte)))
+  def spareLong(r: NonMandatoryRegisterId): Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]] = Map(r -> LongConstant(7L))
 
   // ---------- compile ----------
   def compile(src: String): ErgoTree = {
@@ -216,7 +219,8 @@ object RelayHarness {
                   cumWork: BigInt => BigInt = w => w,
                   parentChain: Array[Byte] => Array[Byte] = d => d,
                   selfValue: Long = 1000000000L, outHeight: Int = 1000,
-                  workBytes: Array[Byte] => Array[Byte] = b => b)   // the work bytes sent and stored, from the claimed work's toByteArray
+                  workBytes: Array[Byte] => Array[Byte] = b => b,   // the work bytes sent and stored, from the claimed work's toByteArray
+                  outExtra: Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]] = Map())   // registers added to the output
 
   // Submit one header. Returns the interpreter's verdict and the state an honest relayer would hold afterwards.
   def submit(relayTree: ErgoTree, st: State, h: H, bend: Bend = Bend()): (Result, State) = {
@@ -246,8 +250,8 @@ object RelayHarness {
           if (moved) h.id else st.tipId, if (moved) cumWork else st.tipWork)
         val claimed = bend.output(st, honest)
         // R5 on the output must be the tree after the insert as actually proven (it carries the claimed work bytes)
-        val outRegs = claimed.registers + (R5 -> AvlTreeConstant(tree(
-          if (claimedWork == cumWork && java.util.Arrays.equals(workBytes, cumWork.toByteArray)) claimed.allDigest else all.digest)))
+        val outRegs = (claimed.registers + (R5 -> AvlTreeConstant(tree(
+          if (claimedWork == cumWork && java.util.Arrays.equals(workBytes, cumWork.toByteArray)) claimed.allDigest else all.digest)))) ++ bend.outExtra
         val out = new ErgoBoxCandidate(self.value + bend.outValueDelta, bend.outTree(relayTree), bend.outHeight,
           if (bend.outTokens) tokens(relayNft) else tokens(), outRegs)
         val vars = Map[Byte, EvaluatedValue[_ <: SType]](1.toByte -> ByteArrayConstant(h.bytes), 3.toByte -> ByteArrayConstant(parentLookup),
@@ -329,6 +333,14 @@ object RelayHarness {
     check("side branch (tip does not move) taking the reward", false, submit(relayTree, beforeSide, f(1924818), Bend(selfValue = 2 * FLOOR, outValueDelta = -REWARD))._1)
     check("output creation height 80 blocks old (allowed)", true, submit(relayTree, s0, f(1924817), Bend(outHeight = 920))._1)
     check("output creation height 81 blocks old", false, submit(relayTree, s0, f(1924817), Bend(outHeight = 919))._1)
+
+    println("\n== Relay Y: no register above R8 on the output ==")
+    // The output with R4 to R8 only is accepted above: "extend the tip (1924817)" and, tip staying, "add a side branch
+    // of equal work (1924818 main), tip stays".
+    check("tip moves, output's R9 set to 1,000 bytes", false, submit(relayTree, s0, f(1924817), Bend(outExtra = spareBytes(R9)))._1)
+    check("tip moves, output's R9 set to a Long", false, submit(relayTree, s0, f(1924817), Bend(outExtra = spareLong(R9)))._1)
+    check("side branch, tip stays, output's R9 set to 1,000 bytes", false, submit(relayTree, beforeSide, f(1924818), Bend(outExtra = spareBytes(R9)))._1)
+    check("side branch, tip stays, output's R9 set to a Long", false, submit(relayTree, beforeSide, f(1924818), Bend(outExtra = spareLong(R9)))._1)
 
     println("\n== Relay Y: how far below the tip a parent may be ==")
     val p = f(1924816); val child = f(1924817)

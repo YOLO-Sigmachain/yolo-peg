@@ -176,8 +176,13 @@ object PegBuild {
     need(hex(t.bytes) == hex(bytes), s"$what: the tree does not serialize back to the same bytes")
     t
   }
-  def regVal(b: ErgoBox, r: NonMandatoryRegisterId): Option[Any] = b.additionalRegisters.get(r).map(_.asInstanceOf[Constant[SType]].value)
-  def regHex(b: ErgoBox, r: NonMandatoryRegisterId): String = b.additionalRegisters.get(r).map(v => ser(v)).getOrElse("-")
+  // A register may hold a collection written item by item; its value is the same. Compare and read registers by value.
+  def norm(v: EvaluatedValue[_ <: SType]): Constant[SType] = v match {
+    case c: Constant[SType] @unchecked => c
+    case e => Constant[SType](e.value.asInstanceOf[SType#WrappedType], e.tpe.asInstanceOf[SType])
+  }
+  def regVal(b: ErgoBox, r: NonMandatoryRegisterId): Option[Any] = b.additionalRegisters.get(r).map(v => norm(v).value)
+  def regHex(b: ErgoBox, r: NonMandatoryRegisterId): String = b.additionalRegisters.get(r).map(v => ser(norm(v))).getOrElse("-")
   def capOf(b: ErgoBox): (Long, Long) = regVal(b, R7) match {
     case Some(c: Coll[_]) if c.length == 2 && c(0).isInstanceOf[Long] => (c(0).asInstanceOf[Long], c(1).asInstanceOf[Long])
     case _ => throw BuildError("R7 is not a pair of Longs")
@@ -295,15 +300,15 @@ object PegBuild {
   // anything else is not compiled.
   val PINNED_SOURCE = "the .es files as reviewed and fixed on 5 December 2026"
   val PINNED: Map[(String, Option[String]), String] = Map(
-    ("vault_v0.es", None) -> "90db7e268d62b6c5f645a00a955f2bb00541eaaa3f8a8ec2b7557bbe1dfe7c76",
-    ("pool_v0.es", None) -> "78ee267cb693b6aa9a65cec94c7b8851554af571b86ce584f3bbe600d0a03c3b",
+    ("vault_v0.es", None) -> "f7727ad0fd5f4daca34dbae03afa1a286cbe7876bacd5bddc8b81cc2322cc4fc",
+    ("pool_v0.es", None) -> "ef32d8470f2ddb0d2fb3c44b6d9e751af8daa4e28c8f6c28268eb101329bc289",
     ("pause_v0.es", Some("20160L")) -> "d5ce9270845f6afd5a07aa61468e1bb83a8562d895e56298d9e6a356944dac13",
     ("pause_v0.es", Some("5040L")) -> "013c5501f0100519ef06ab6d610c37e40aa8014af74cf921fb40d44144e0368e",
-    ("relay_y_v0.es", None) -> "3cc447f522fa747097af000ec4e60881bf69fe7c12b1db256aa832a77abbefdb",
-    ("relay_y_batch_v0.es", None) -> "ec3a39bd340433bbc92b1fb7da6cfb18c616cef40d8b28c8b7aa3e6a99a7fa9e",
-    ("relay_e_v0.es", None) -> "93650b0df6df2e9199d042fbb27798624afb0aabbf6a49559ec207cdd4b53fc2",
-    ("relay_e_batch_v0.es", None) -> "fcdd7a70bfc9c74bd5ddfc071865d4e2bb3fb5e7ffdee7b2e95473684b88d6c3",
-    ("relay_e_mainnet_v0.es", None) -> "f9462d5781061fa7c3c366ed7d4bf646ee23509717d239717b42aec33f3b0f69",
+    ("relay_y_v0.es", None) -> "98f814536a70f32545dd2e6d563a6ad9a3588ff2f77b9959dbb2ef4934e77a6f",
+    ("relay_y_batch_v0.es", None) -> "13744dc07771c2bece246065d05794436f77f3a59145bedc95a810d39c9eeffa",
+    ("relay_e_v0.es", None) -> "7d787c3975d4ab1e640ad6e9ce64dbd53ddeafb83c00fae1edec86b813cd910c",
+    ("relay_e_batch_v0.es", None) -> "c242b0a4179ca9cf08984893f0e6e66fe19aefc5cab045f50f33f13948632008",
+    ("relay_e_mainnet_v0.es", None) -> "3680e93cc0edc4b42cecb2b1ee091c317da36e84677f783f07c708a560a21056",
     ("relay_read_v0.es", None) -> "95f47a8b391078a4cf79042c0c305156b6a4e170334745986611dcfe1964c5cb")
 
   // The one line that defines each name, split as (before the value)(the value)(after it).
@@ -902,7 +907,7 @@ object PegBuild {
     val proof = insertProof(prover(grow), k, row).getOrElse(throw BuildError("the new record's key is already in the tree"))
     val newGrow = grow :+ ((k, row))
     val regs: Regs = Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]](R4 -> treeC(if (isVault) newGrow else paid), R5 -> treeC(if (isVault) paid else newGrow),
-      R6 -> LongConstant(newGrow.size.toLong), R7 -> self.additionalRegisters(R7))
+      R6 -> LongConstant(newGrow.size.toLong), R7 -> norm(self.additionalRegisters(R7)))
     val selfToks = toks(self.additionalTokens)
     val (out, checks) = if (isVault) {
       val o2 = new ErgoBoxCandidate(self.value + amount, self.ergoTree, height, self.additionalTokens, regs)

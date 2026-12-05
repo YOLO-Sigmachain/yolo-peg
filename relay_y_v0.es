@@ -31,6 +31,8 @@
   //   R7 Coll[Byte]  the tip's header id.
   //   R8 BigInt      the tip's cumulative work. vault_v0.es subtracts a header's own
   //                  cumulative work from it to measure the work on top of that header.
+  //   R9             must stay empty, so nobody can enlarge the box and with it the
+  //                  rent it owes.
   //
   // Add a header (no signature):
   //   inputs       this box, plus whatever pays the fee.
@@ -49,7 +51,8 @@
   //   successor's R5 is R5 plus the new row; if the new cumulative
   //   work beats R8, R4 becomes the header's chain tree and R6 to R8 its height, id and
   //   work, otherwise R4 and R6 to R8 are unchanged; same script and tokens, value no
-  //   lower than allowed, creation height within FRESH blocks of now.
+  //   lower than allowed, creation height within FRESH blocks of now, no register above
+  //   R8.
   //
   // Nuance: a header on a losing fork is still recorded in R5 with its own chain digest,
   // so if that fork later has the most work, one update replaces R4 with the fork's
@@ -158,12 +161,14 @@
   //    the box stays at or above FLOOR.
   //    Anyone may add value while submitting. The creation height must be recent: every
   //    update then restarts the storage-rent clock, and nobody can keep the box looking
-  //    old so that rent falls due.
+  //    old so that rent falls due. R9 must be empty: no register above R8 may be set, so
+  //    nobody can enlarge the box and with it the rent it owes.
   val reward = if (cumWork > tipWork && diff >= MIN_DIFF && SELF.value - REWARD >= FLOOR) REWARD else 0L
   val selfOk = out.propositionBytes == SELF.propositionBytes &&
                out.tokens == SELF.tokens &&
                out.value >= SELF.value - reward &&
-               out.creationInfo._1 >= HEIGHT - FRESH
+               out.creationInfo._1 >= HEIGHT - FRESH &&
+               out.R9[Coll[Byte]].isEmpty
 
   sigmaProp(validPow && canonical && heightOk && diffOk && recordOk && tipOk && selfOk)
 }

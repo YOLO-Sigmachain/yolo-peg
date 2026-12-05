@@ -30,9 +30,12 @@
   //   R6 Long        the number the next lock will take.
   //   R7 Coll[Long]  release cap: (YOLO height the current window started, amount
   //                  released in that window).
+  //   R8 and above   must stay empty, so nobody can enlarge the box and with it the
+  //                  rent it owes.
   //
   // Every path: OUTPUTS(0) is this box's successor, at the same script with exactly
-  // the same tokens and a creation height no more than 80 blocks behind HEIGHT.
+  // the same tokens, a creation height no more than 80 blocks behind HEIGHT, and no
+  // register above R7.
   // Context variable 0 is the action byte; any value other than 0 or 1 fails.
   //
   // Lock, action 0 (no signature):
@@ -117,8 +120,11 @@
 
   // The box stays itself on every path: same script and exactly the same tokens.
   // The creation height must be recent, so every use restarts the storage-rent clock.
+  // R8 must be empty, and so R9 (registers leave no gap): no register above R7 may be
+  // set, so nobody can enlarge the box and with it the rent it owes.
   val selfOk = out.propositionBytes == SELF.propositionBytes && out.tokens == SELF.tokens &&
-               out.creationInfo._1 >= HEIGHT - 80
+               out.creationInfo._1 >= HEIGHT - 80 &&
+               out.R8[Coll[Byte]].isEmpty
 
   val ok = if (action == 0) {
     // The deposit is whatever the successor holds beyond this box's value.

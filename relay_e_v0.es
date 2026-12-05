@@ -34,6 +34,8 @@
   //   R6 Int         the tip's height.
   //   R7 Coll[Byte]  the tip's header id.
   //   R8 BigInt      the tip's cumulative work: the sum of the difficulties on its chain.
+  //   R9             must stay empty, so nobody can enlarge the box and with it the
+  //                  rent it owes.
   //   pool_v0.es reads R4, R5 (cumulative work from byte 49 on) and R8.
   //
   // Submit a header (no signature; the only way to spend this box):
@@ -51,8 +53,8 @@
   //   is exactly its cumulative work's toBytes; R5 gains
   //   exactly its row; R4, R6, R7 and R8 move to it if its cumulative work beats R8,
   //   else stay unchanged; the successor keeps the script and tokens, holds no less
-  //   than this box's value less any reward, and has a creation height within FRESH
-  //   blocks of HEIGHT.
+  //   than this box's value less any reward, has a creation height within FRESH blocks
+  //   of HEIGHT, and has no register above R8.
   //
   // Nuance: forks are recorded as well, so a heavier fork can later take the tip and
   // replace R4 with its own chain tree; a header can leave R4 that way. An AVL insert
@@ -193,11 +195,13 @@
   //    MIN_DIFF and the box stays at or above FLOOR. Anyone may add value while
   //    submitting. The creation height must be current: every update then restarts the
   //    storage-rent clock, and nobody can keep the box looking old so that rent falls due.
+  //    R9 must be empty: no register above R8 may be set, so nobody can enlarge the box.
   val reward = if (cumWork > tipWork && diff >= MIN_DIFF && SELF.value - REWARD >= FLOOR) REWARD else 0L
   val selfOk = out.propositionBytes == SELF.propositionBytes &&
                out.tokens == SELF.tokens &&
                out.value >= SELF.value - reward &&
-               out.creationInfo._1 >= HEIGHT - FRESH
+               out.creationInfo._1 >= HEIGHT - FRESH &&
+               out.R9[Coll[Byte]].isEmpty
 
   sigmaProp(validPow && canonical && heightOk && diffOk && recordOk && tipOk && selfOk)
 }

@@ -30,6 +30,8 @@
   //   R7 Coll[Byte]  tip id.
   //   R8 BigInt      tip cumulative work: the sum of the difficulties of the headers on
   //                  the tip's branch. pool_v0.es subtracts a header's own from it.
+  //   R9             must stay empty, so nobody can enlarge the box and with it the
+  //                  rent it owes.
   //
   // Submit a header (no signature; the only path):
   //   inputs       this box, plus whatever pays the fee or adds value.
@@ -48,7 +50,7 @@
   //   R5 gains exactly the new row; the tip fields move to this
   //   header on strictly more work and are otherwise unchanged; same script and tokens;
   //   value falls by no more than the reward and is at least FLOOR; creation height within
-  //   FRESH blocks of HEIGHT.
+  //   FRESH blocks of HEIGHT; no register above R8.
   //
   // Nuance: each header's chain tree is its parent's plus itself, so it holds exactly
   // that header's branch. Only the tip's tree sits in R4; every other branch is kept as
@@ -184,12 +186,14 @@
   //    successor must hold at least FLOOR in every case. Anyone may add value while
   //    submitting. The creation height must be recent, so every
   //    update restarts the storage-rent clock and nobody can keep the box looking old
-  //    so that rent falls due.
+  //    so that rent falls due. R9 must be empty: no register above R8 may be set, so
+  //    nobody can enlarge the box and with it the rent it owes.
   val reward = if (cumWork > tipWork && SELF.value - REWARD >= FLOOR) REWARD else 0L
   val selfOk = out.propositionBytes == SELF.propositionBytes &&
                out.tokens == SELF.tokens &&
                out.value >= SELF.value - reward && out.value >= FLOOR &&
-               out.creationInfo._1 >= HEIGHT - FRESH
+               out.creationInfo._1 >= HEIGHT - FRESH &&
+               out.R9[Coll[Byte]].isEmpty
 
   sigmaProp(validPow && canonical && heightOk && diffOk && recordOk && tipOk && selfOk)
 }

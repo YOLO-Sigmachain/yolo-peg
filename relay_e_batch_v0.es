@@ -29,6 +29,8 @@
   //   R6 Int         the tip's height.
   //   R7 Coll[Byte]  the tip's header id.
   //   R8 BigInt      the tip's cumulative work.
+  //   R9             must stay empty, so nobody can enlarge the box and with it the
+  //                  rent it owes.
   //   A header's chain tree is its parent's chain tree with the header added; R5 keeps
   //   only its digest. A header's cumulative work is its parent's plus its own
   //   difficulty. pool_v0.es reads R4 to see a header is on the best chain, R5 from
@@ -55,7 +57,7 @@
   //   and digest given for it; R5 gains exactly the N rows; R4 and R6 to R8 move to
   //   the last header if its work beats R8, and are unchanged otherwise; same script and
   //   tokens, value no lower than this box's less any reward, creation height no more
-  //   than FRESH blocks below HEIGHT.
+  //   than FRESH blocks below HEIGHT, no register above R8.
   //
   // Nuance: inserting a key already in an AvlTree fails, so a header the box holds
   // cannot be submitted again, nor appear twice in a batch. A batch earns one REWARD
@@ -197,10 +199,11 @@
 
   // The box stays itself: same script, same tokens, value down by at most the reward.
   // The creation height must be recent, so every update restarts the storage-rent
-  // clock.
+  // clock. R9 must be empty: no register above R8 may be set, so nobody can enlarge the box.
   val reward = if (moved && Global.decodeNbits(last.nBits) >= MIN_DIFF && SELF.value - REWARD >= FLOOR) REWARD else 0L
   val selfOk = out.propositionBytes == SELF.propositionBytes && out.tokens == SELF.tokens &&
-               out.value >= SELF.value - reward && out.creationInfo._1 >= HEIGHT - FRESH
+               out.value >= SELF.value - reward && out.creationInfo._1 >= HEIGHT - FRESH &&
+               out.R9[Coll[Byte]].isEmpty
 
   sigmaProp(startOk && eachOk && recordOk && tipOk && selfOk)
 }
