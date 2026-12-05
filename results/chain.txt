@@ -153,11 +153,12 @@ PASS | mined   | Relay E stand-in (YOLO headers): batch of 150 | tx 6425ce257bf0
 PASS | refused | Relay E stand-in (YOLO headers): batch of 160 (batch of 160: script accepted in the harness: true (cost 61049); estimated size 115804 bytes; tip 5071) | node refused the transaction: Transaction ErgoTransaction(id: 3836289d4ec820903e1466bcf8a4c04ae34355ad7e7b3f3ddbf0f7e0f9b174c2, inputs: [{"boxId":"605b57a12fa829d5c71e8e8d8e07c27fd
 
 ==============================================================================
-Round trip between the public YOLO testnet and Ergo mainnet, current contracts (5 December 2026)
+Round trip between the public YOLO testnet and Ergo mainnet, contracts at commit 59123b5 (5 December 2026)
 ==============================================================================
 
-The contracts as they stand after the audit fixes and the change of YOLO's proof-of-work height (commit d1acf33),
-with the separate pause box and the fixed window cap. First run of these files on a chain.
+The contracts as they stood at commit 59123b5, before the review fixes of 5 December 2026: after the audit fixes
+and the change of YOLO's proof-of-work height, with the separate pause box and the fixed window cap. First run of
+the files at that commit on a chain.
 
 Chains:   YOLO public testnet (block 1 766a3b2b89e7def1ec3718a304685f42f1924c07fdd39cce012b7cf3901df76b),
           lines marked YOLO; Ergo mainnet, lines marked Ergo. Both sets of transaction ids can be looked up.
@@ -173,7 +174,7 @@ NFTs:     Vault   f93ab458e40bfd16f4921100a9ddb5a0fb531673ab809a832f3149e62fb13d
 Tools:    harness/live (PegBuild.scala builds, PegSign.scala signs, peg_live.py drives and checks each
           transaction's fate on the chain by who spent its first input).
 
-Different from the files as they stand:
+Different from the files at commit 59123b5:
   - Relay E was compiled with FLOOR 10000000L (0.01 ERG) in place of 5 ERG. That is a changed tree, for the test only.
   - The pause box on Ergo started with 0.01 ERG, not 1 ERG. The contract does not check that; its tree is unchanged.
   - Filled in: the NFT ids and three throwaway pause keys. MIN_DIFF stayed 0, REWARD and LIMIT as in the files.

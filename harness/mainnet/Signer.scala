@@ -4,14 +4,14 @@
 // Builds and signs Ergo mainnet transactions for the peg test run. It NEVER sends: it prints the signed
 // transaction as JSON and the Python driver checks it with the node, then sends it.
 //
-// The LENDER phrase comes in the environment variable LENDER_MNEMONIC and is never printed or logged.
+// The payer phrase comes in the environment variable PAYER_MNEMONIC and is never printed or logged.
 // Node: NODE_URL (the local mainnet node). Only keyless reads are made from here.
 //
 // Commands
 //   addr                                   print the master and EIP-3 index 0 addresses of the phrase
 //   mint  <fundBoxId> <name> <desc> <amount> <decimals> <fee>
 //   build <spec.json> <fee>                inputs (with context variables), data inputs and outputs from the spec;
-//                                          fee and change to LENDER are added here. Tokens not placed in an
+//                                          fee and change to the payer are added here. Tokens not placed in an
 //                                          output go to the change box, never burned.
 
 import org.ergoplatform.appkit._
@@ -26,7 +26,7 @@ object Signer {
 
   def main(args: Array[String]): Unit = {
     val node = sys.env.getOrElse("NODE_URL", "http://127.0.0.1:9053/")
-    val phrase = sys.env.getOrElse("LENDER_MNEMONIC", sys.error("LENDER_MNEMONIC not set"))
+    val phrase = sys.env.getOrElse("PAYER_MNEMONIC", sys.error("PAYER_MNEMONIC not set"))
     // appkit 6.0.1's createWithoutExplorer refuses a missing explorer, so the node-only data source is built here
     val api = new org.ergoplatform.restapi.client.ApiClient(node, "ApiKeyAuth", "")
     val ds = new org.ergoplatform.appkit.impl.NodeDataSourceImpl(api)

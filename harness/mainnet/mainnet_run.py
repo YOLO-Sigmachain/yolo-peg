@@ -1,11 +1,11 @@
 # Ergo mainnet peg test run of 26 Nov 2026. Kept as the record of that run; results are in results/mainnet.txt.
-# Ergo side: LENDER wallet, local mainnet node (127.0.0.1:9053). YOLO side: the private test chain (9062).
+# Ergo side: payer wallet, local mainnet node (127.0.0.1:9053). YOLO side: the private test chain (9062).
 #
 # Safety rules built in:
-#  - LENDER phrase and node API key are held in memory only; never printed, never logged.
-#  - Only LENDER boxes with no tokens are used to pay; change always back to LENDER; tokens never burned.
-#  - Every Ergo transaction: checked with POST /transactions/check, LENDER ERG ceiling checked, no c-bonds
-#    process running, signed tx saved BEFORE it is sent, then witnessed by who spent its first input
+#  - payer phrase and node API key are held in memory only; never printed, never logged.
+#  - Only payer boxes with no tokens are used to pay; change always back to the payer; tokens never burned.
+#  - Every Ergo transaction: checked with POST /transactions/check, payer ERG ceiling checked, no other user of
+#    the payer wallet running, signed tx saved BEFORE it is sent, then witnessed by who spent its first input
 #    (ergo-chain-witness doctrine: SETTLED / SUPERSEDED / DEAD). Anything other than SETTLED stops the run.
 #  - Resumable: state in mainnet-state.json. A step already sent is re-witnessed, never rebuilt.
 import json, os, re, sys, time, hashlib, subprocess, urllib.request, urllib.error
@@ -13,7 +13,7 @@ import json, os, re, sys, time, hashlib, subprocess, urllib.request, urllib.erro
 HERE = os.path.dirname(os.path.abspath(__file__))
 HARN = os.path.dirname(HERE)
 sys.path.insert(0, HARN)
-import lender
+import payer
 import chain_run as C            # YOLO test chain helpers (node wallet on 9062)
 import chain_run2 as R
 C.OUT_F = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mainnet-run.txt")
@@ -26,12 +26,12 @@ FEE = 2000000
 CEILING = 130000000                     # 0.13 ERG (raised from 0.1 on the user's word, 26 Nov)
 SUPPLY1 = 177291451 * 10**9 + 1
 DEPTH = 6
-LENDER_ADDR = "9h5TPn6PwtAD281KQ3MYNBB1xZGWNpz3hHt5m4cnAtBi8oAbtUw"
-MNEMONIC, EXPECTED = lender.load()
-assert EXPECTED == LENDER_ADDR
+PAYER_ADDR = os.environ["PEG_PAYER_ADDRESS"]   # the payer wallet's address; must match the phrase's EIP-3 address
+MNEMONIC, EXPECTED = payer.load()
+assert EXPECTED == PAYER_ADDR
 
 def load_key():
-    for line in open("/home/cq/.secrets"):
+    for line in open(os.environ["ERGO_API_KEY_FILE"]):   # a file with an ERGO_NODE_API_KEY= line
         m = re.match(r'^\s*(?:export\s+)?ERGO_NODE_API_KEY=(.*)$', line.strip())
         if m: return m.group(1).strip().strip('"').strip("'")
     raise RuntimeError("ERGO_NODE_API_KEY not found")
@@ -41,12 +41,12 @@ M = json.load(open(STATE_F)) if os.path.exists(STATE_F) else {"spent": 0, "used"
 def save(): json.dump(M, open(STATE_F, "w"), indent=1)
 
 def log(line):
-    line = lender.scrub(lender.scrub(line, MNEMONIC), KEY)
+    line = payer.scrub(payer.scrub(line, MNEMONIC), KEY)
     print(line, flush=True); open(LOG_F, "a").write(line + "\n")
 
 def record(row):
     if not os.path.exists(REC_F):
-        open(REC_F, "w").write("# Ergo mainnet run record\n\nRun approved 26 Nov 2026 (`MAINNET-RUN-PLAN.md`). Every row below was witnessed on chain: the transaction's first input box was spent by this transaction id.\n\n| # | What it did | Transaction id (full) | Ergo block | LENDER ERG out |\n|---|---|---|---|---|\n")
+        open(REC_F, "w").write("# Ergo mainnet run record\n\nRun approved 26 Nov 2026. Every row below was witnessed on chain: the transaction's first input box was spent by this transaction id.\n\n| # | What it did | Transaction id (full) | Ergo block | payer ERG out |\n|---|---|---|---|---|\n")
     open(REC_F, "a").write(row + "\n")
 
 def mapi(path, body=None, key=False, raw_text=False):
@@ -66,11 +66,14 @@ def mapi(path, body=None, key=False, raw_text=False):
         raise RuntimeError(f"HTTP {e.code}: {str(txt)[:400]}")
 
 def mheight(): return mapi("/info")["fullHeight"]
-LENDER_TREE = mapi("/script/addressToTree/" + LENDER_ADDR)["tree"]
-LENDER_PK = LENDER_TREE[6:]
-LENDER_HASH = hashlib.blake2b(bytes.fromhex(LENDER_TREE), digest_size=32).hexdigest()
+PAYER_TREE = mapi("/script/addressToTree/" + PAYER_ADDR)["tree"]
+PAYER_PK = PAYER_TREE[6:]
+PAYER_HASH = hashlib.blake2b(bytes.fromhex(PAYER_TREE), digest_size=32).hexdigest()
 
-def cbonds_running():
+# Path or command-line fragment of another program that spends from the payer wallet; the run stops while one is running.
+OTHER_USER = os.environ["PEG_PAYER_OTHER_USER"]
+
+def other_user_running():
     me = os.getpid()
     for p in os.listdir("/proc"):
         if not p.isdigit() or int(p) == me: continue
@@ -79,30 +82,30 @@ def cbonds_running():
             cl = open(f"/proc/{p}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
         except Exception:
             continue
-        if "c-bonds" in cwd or "c-bonds" in cl:
+        if OTHER_USER in cwd or OTHER_USER in cl:
             if "mainnet_run.py" in cl: continue
             return f"pid {p}: {cl[:80]}"
     return None
 
 def fund_box():
-    boxes = mapi("/blockchain/box/unspent/byAddress?offset=0&limit=100", LENDER_ADDR, raw_text=True)
+    boxes = mapi("/blockchain/box/unspent/byAddress?offset=0&limit=100", PAYER_ADDR, raw_text=True)
     free = [b for b in boxes if not b["assets"] and b["boxId"] not in M["used"] and b["value"] >= 50000000]
-    if not free: raise RuntimeError("no token-free LENDER box of at least 0.05 ERG")
+    if not free: raise RuntimeError("no token-free payer box of at least 0.05 ERG")
     return max(free, key=lambda b: b["value"])
 
 def signer(*args):
-    env = dict(os.environ, LENDER_MNEMONIC=MNEMONIC, NODE_URL=MAIN + "/", PAYER_ADDRESS=LENDER_ADDR)
+    env = dict(os.environ, PAYER_MNEMONIC=MNEMONIC, NODE_URL=MAIN + "/", PAYER_ADDRESS=PAYER_ADDR)
     r = subprocess.run(["java", "-Xmx1g", "-jar", os.path.join(HERE, "signer.jar")] + list(args), capture_output=True, text=True, env=env)
     if r.returncode != 0 or not r.stdout.strip():
-        raise RuntimeError("signer failed: " + lender.scrub(r.stderr[-800:], MNEMONIC))
+        raise RuntimeError("signer failed: " + payer.scrub(r.stderr[-800:], MNEMONIC))
     out = r.stdout; return json.loads(out[out.index("{"):])
 
-def lender_delta(tx):
+def payer_delta(tx):
     ins = 0
     for i in tx["inputs"]:
         b = mapi("/utxo/byId/" + i["boxId"])
-        if b["ergoTree"] == LENDER_TREE: ins += b["value"]
-    outs = sum(o["value"] for o in tx["outputs"] if o["ergoTree"] == LENDER_TREE)
+        if b["ergoTree"] == PAYER_TREE: ins += b["value"]
+    outs = sum(o["value"] for o in tx["outputs"] if o["ergoTree"] == PAYER_TREE)
     return ins - outs
 
 def witness(tx):
@@ -140,21 +143,21 @@ def send_step(step, what, build):
             mapi("/transactions/check", tx, key=True)
         except RuntimeError as e:
             log(f"STOP  | {what}: node check refused the transaction: {e}"); sys.exit(2)
-        d = lender_delta(tx)
+        d = payer_delta(tx)
         if os.environ.get("DRYRUN"):
-            log(f"DRYRUN | {what}: node check accepted {tx['id']}; LENDER would pay {d / 1e9:.4f} ERG; {len(json.dumps(tx))} bytes of JSON. Nothing sent.")
+            log(f"DRYRUN | {what}: node check accepted {tx['id']}; payer would pay {d / 1e9:.4f} ERG; {len(json.dumps(tx))} bytes of JSON. Nothing sent.")
             sys.exit(0)
         if M["spent"] + d > CEILING:
-            log(f"STOP  | {what}: would take LENDER to {(M['spent'] + d) / 1e9:.4f} ERG, over the 0.1 ERG ceiling"); sys.exit(2)
-        who = cbonds_running()
+            log(f"STOP  | {what}: would take the payer to {(M['spent'] + d) / 1e9:.4f} ERG, over the 0.1 ERG ceiling"); sys.exit(2)
+        who = other_user_running()
         if who:
-            log(f"STOP  | {what}: a c-bonds process is running ({who})"); sys.exit(2)
+            log(f"STOP  | {what}: another program that spends from the payer wallet is running ({who})"); sys.exit(2)
         M[step] = {"tx": tx, "delta": d, "state": "SIGNED"}
         for i in tx["inputs"]: M["used"].append(i["boxId"])
         save()
         mapi("/transactions", tx)
         M[step]["state"] = "SENT"; save()
-        log(f"sent  | {what} | {tx['id']} | LENDER out {d / 1e9:.4f} ERG")
+        log(f"sent  | {what} | {tx['id']} | payer out {d / 1e9:.4f} ERG")
     tx = M[step]["tx"]
     fate = witness(tx)
     if fate != "SETTLED":
@@ -167,7 +170,7 @@ def send_step(step, what, build):
         except RuntimeError:
             time.sleep(15)
     M["spent"] += M[step]["delta"]; M[step]["state"] = "SETTLED"; M[step]["block"] = t.get("inclusionHeight"); save()
-    log(f"SETTLED | {what} | {tx['id']} | block {t.get('inclusionHeight')} | LENDER total out {M['spent'] / 1e9:.4f} ERG")
+    log(f"SETTLED | {what} | {tx['id']} | block {t.get('inclusionHeight')} | payer total out {M['spent'] / 1e9:.4f} ERG")
     record(f"| {step} | {what} | `{tx['id']}` | {t.get('inclusionHeight')} | {M[step]['delta'] / 1e9:.4f} |")
     return tx
 
@@ -177,7 +180,7 @@ def strip_fee_change(spec, n=2):
     return spec
 
 def build_from_spec(spec, fund):
-    """Replace any funding input with a LENDER box and sign."""
+    """Replace any funding input with a payer box and sign."""
     ids = [i["boxId"] for i in spec["inputs"]]
     if fund["boxId"] not in ids: spec["inputs"].append({"boxId": fund["boxId"], "extension": {}})
     p = os.path.join(HERE, "spec.json"); json.dump(spec, open(p, "w"))
@@ -239,7 +242,7 @@ def main():
     M.setdefault("relay", relay); save()
 
     # Tx 5: the Pool, holding the Pool NFT and every unit of yoloTESTv0
-    pi, _ = R.tool2("init", side="pool", relayNft=re_nft, otherNft=vd_nft, signers=",".join([LENDER_PK, k[0], k[1]]), depth=DEPTH)
+    pi, _ = R.tool2("init", side="pool", relayNft=re_nft, otherNft=vd_nft, signers=",".join([PAYER_PK, k[0], k[1]]), depth=DEPTH)
     M.setdefault("pool_tree", pi["tree"]); save()
     def b5():
         f = fund_box()
@@ -251,12 +254,12 @@ def main():
     assert [(a["tokenId"], a["amount"]) for a in o["assets"]] == [(p_nft, 1), (wy, SUPPLY1)], "Pool tokens not as required"
     M.setdefault("pool", {"box": o["boxId"], "value": o["value"]}); save()
 
-    # YOLO side: lock 10 test YOLO in Vault D, naming LENDER as recipient on Ergo
+    # YOLO side: lock 10 test YOLO in Vault D, naming the payer as recipient on Ergo
     vc = S["m_vault_cur"]
-    t = R.run("m_lock", "LOCK 10 test YOLO in Vault D for LENDER", "add", min_fund=11 * C.YOLO, side="vault", tree=S["m_vault_tree"], nft=vd_nft,
-              self=vc["box"], selfValue=vc["value"], grow="", paid="", capStart=0, capUsed=0, until=0, amount=10 * C.YOLO, recipient=LENDER_HASH)
+    t = R.run("m_lock", "LOCK 10 test YOLO in Vault D for the payer", "add", min_fund=11 * C.YOLO, side="vault", tree=S["m_vault_tree"], nft=vd_nft,
+              self=vc["box"], selfValue=vc["value"], grow="", paid="", capStart=0, capUsed=0, until=0, amount=10 * C.YOLO, recipient=PAYER_HASH)
     if t: C.mark("m_vault_cur", {"box": t["outputs"][0]["boxId"], "value": t["outputs"][0]["value"]})
-    vlocks = f"{LENDER_HASH}:{10 * C.YOLO}"
+    vlocks = f"{PAYER_HASH}:{10 * C.YOLO}"
     cap1 = R.capture("m_cap1", S["m_vault_cur"]["box"], "Vault D box with the lock, on the YOLO test chain")
     H1 = cap1["height"]
 
@@ -270,7 +273,7 @@ def main():
             f = fund_box()
             spec, _ = R.tool2("relay-step", headers=yfile, start=M["re_start"], done=",".join(M["re_done"]), next=ids[n], relayFile="relay_e_mainnet_v0.es",
                               self=rel["box"], selfValue=rel["value"], nft=re_nft, height=mheight(), fund=f["boxId"], fundValue=f["value"],
-                              changeTree=LENDER_TREE, fee=FEE)
+                              changeTree=PAYER_TREE, fee=FEE)
             return build_from_spec(strip_fee_change(spec), f)
         tx = send_step(step, f"Relay E update: YOLO header {n}", br)
         if ids[n] not in M["re_done"]:
@@ -282,9 +285,9 @@ def main():
         f = fund_box(); pool = M["pool"]
         spec, note = R.tool2("pay", side="pool", tree=M["pool_tree"], nft=p_nft, wyolo=wy, self=pool["box"], selfValue=pool["value"], held=SUPPLY1,
                              grow="", paid="", capStart=0, capUsed=0, until=0, relay=M["relay"]["box"], header=cap1["header"],
-                             srcBytes=cap1["bytes"], stateProof=cap1["proof"], srcGrow=vlocks, keyN=0, payTree=LENDER_TREE,
+                             srcBytes=cap1["bytes"], stateProof=cap1["proof"], srcGrow=vlocks, keyN=0, payTree=PAYER_TREE,
                              headers=yfile, start=M["re_start"], done=",".join(M["re_done"]), relayFile="relay_e_mainnet_v0.es",
-                             height=mheight(), fund=f["boxId"], fundValue=f["value"], changeTree=LENDER_TREE, fee=FEE)
+                             height=mheight(), fund=f["boxId"], fundValue=f["value"], changeTree=PAYER_TREE, fee=FEE)
         log(f"note  | claim: {note}")
         return build_from_spec(strip_fee_change(spec), f)
     tx13 = send_step("Tx13", "Claim 10 yoloTESTv0 from the Pool, against the YOLO lock proven through Relay E", b13)
@@ -295,11 +298,11 @@ def main():
     def b14():
         f = fund_box(); pool = M["pool13"]; pb = M["pay13"]
         spec, _ = R.tool2("add", side="pool", tree=M["pool_tree"], nft=p_nft, wyolo=wy, self=pool["box"], selfValue=pool["value"], held=SUPPLY1 - 10 * 10**9,
-                          grow="", paid=f"0:{LENDER_HASH}:{10 * 10**9}", capStart=pool["cs"], capUsed=10 * 10**9, until=0, amount=4 * 10**9,
+                          grow="", paid=f"0:{PAYER_HASH}:{10 * 10**9}", capStart=pool["cs"], capUsed=10 * 10**9, until=0, amount=4 * 10**9,
                           recipient=R.ME, tokenBox=pb["box"], tokenBoxValue=pb["value"], tokenBoxAmount=10 * 10**9, relay=M["relay"]["box"],
-                          height=mheight(), fund=f["boxId"], fundValue=f["value"], changeTree=LENDER_TREE, fee=FEE)
+                          height=mheight(), fund=f["boxId"], fundValue=f["value"], changeTree=PAYER_TREE, fee=FEE)
         return build_from_spec(strip_fee_change(spec), f)
-    tx14 = send_step("Tx14", "Return 4 yoloTESTv0 to the Pool; 6 come back to LENDER", b14)
+    tx14 = send_step("Tx14", "Return 4 yoloTESTv0 to the Pool; 6 come back to the payer", b14)
     M.setdefault("pool14", {"box": tx14["outputs"][0]["boxId"], "value": tx14["outputs"][0]["value"]}); save()
 
     # YOLO side: prove the Pool box on Ergo mainnet, follow Ergo with Relay Y2, release 4 test YOLO
@@ -342,7 +345,7 @@ def main():
 
     v = C.api("/utxo/byId/" + S["m_vault_cur"]["box"]); p = mapi("/utxo/byId/" + M["pool14"]["box"])
     locked = v["value"] - 1 * C.YOLO; outside = SUPPLY1 - [a for a in p["assets"] if a["tokenId"] == wy][0]["amount"]
-    log(f"{'PASS' if locked == outside == 6 * 10**9 else 'FAIL'} | books | Vault D holds {locked / 1e9} test YOLO; yoloTESTv0 outside the Pool {outside / 1e9}; LENDER ERG out {M['spent'] / 1e9:.4f}")
+    log(f"{'PASS' if locked == outside == 6 * 10**9 else 'FAIL'} | books | Vault D holds {locked / 1e9} test YOLO; yoloTESTv0 outside the Pool {outside / 1e9}; payer ERG out {M['spent'] / 1e9:.4f}")
     log("mainnet run finished")
 
 if __name__ == "__main__":

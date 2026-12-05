@@ -7,110 +7,110 @@ PASS | mined   | mint RelayY2-test: 1 unit(s), token 0022438850f8, block 4784
 PASS | mined   | mint VaultD-test: 1 unit(s), token 00855cd5f683, block 4786
 --- mainnet run at Ergo block 1925285, YOLO block 4787 ---
 --- mainnet run at Ergo block 1925286, YOLO block 4789 ---
-DRYRUN | Mint the Relay E NFT: node check accepted 360441b9e47cad293ffa80eacd007070b23ebd30e7a50528b0456d9259bcc48b; LENDER would pay 0.0020 ERG; 1817 bytes of JSON. Nothing sent.
+DRYRUN | Mint the Relay E NFT: node check accepted 360441b9e47cad293ffa80eacd007070b23ebd30e7a50528b0456d9259bcc48b; payer would pay 0.0020 ERG; 1817 bytes of JSON. Nothing sent.
 --- mainnet run at Ergo block 1925286, YOLO block 4789 ---
-sent  | Mint the Relay E NFT | 360441b9e47cad293ffa80eacd007070b23ebd30e7a50528b0456d9259bcc48b | LENDER out 0.0020 ERG
-SETTLED | Mint the Relay E NFT | 360441b9e47cad293ffa80eacd007070b23ebd30e7a50528b0456d9259bcc48b | block 1925288 | LENDER total out 0.0020 ERG
-sent  | Mint the Pool NFT | 99e5f126b4b7b1a291ee8a4837be728c66fa736768352112f2cf0dce41ae9b71 | LENDER out 0.0020 ERG
-SETTLED | Mint the Pool NFT | 99e5f126b4b7b1a291ee8a4837be728c66fa736768352112f2cf0dce41ae9b71 | block 1925290 | LENDER total out 0.0040 ERG
-sent  | Mint yoloTESTv0, the whole test supply | b198cd0f62ab550129c2db3cd178cd80ccbe426e6b64c96c13860bdc37929c5b | LENDER out 0.0020 ERG
-SETTLED | Mint yoloTESTv0, the whole test supply | b198cd0f62ab550129c2db3cd178cd80ccbe426e6b64c96c13860bdc37929c5b | block 1925292 | LENDER total out 0.0060 ERG
+sent  | Mint the Relay E NFT | 360441b9e47cad293ffa80eacd007070b23ebd30e7a50528b0456d9259bcc48b | payer out 0.0020 ERG
+SETTLED | Mint the Relay E NFT | 360441b9e47cad293ffa80eacd007070b23ebd30e7a50528b0456d9259bcc48b | block 1925288 | payer total out 0.0020 ERG
+sent  | Mint the Pool NFT | 99e5f126b4b7b1a291ee8a4837be728c66fa736768352112f2cf0dce41ae9b71 | payer out 0.0020 ERG
+SETTLED | Mint the Pool NFT | 99e5f126b4b7b1a291ee8a4837be728c66fa736768352112f2cf0dce41ae9b71 | block 1925290 | payer total out 0.0040 ERG
+sent  | Mint yoloTESTv0, the whole test supply | b198cd0f62ab550129c2db3cd178cd80ccbe426e6b64c96c13860bdc37929c5b | payer out 0.0020 ERG
+SETTLED | Mint yoloTESTv0, the whole test supply | b198cd0f62ab550129c2db3cd178cd80ccbe426e6b64c96c13860bdc37929c5b | block 1925292 | payer total out 0.0060 ERG
 PASS | mined   | create Vault D (names the mainnet Pool NFT): box 5040bad33ab2, 1166-byte script, tx 1724 bytes, block 4814
-sent  | Create the Relay E box, starting at YOLO header 4813 | 2bb96da8ed9eb47cd8c83e679547a7d55a6614ddce495a2360f4e7fab228033f | LENDER out 0.0120 ERG
-SETTLED | Create the Relay E box, starting at YOLO header 4813 | 2bb96da8ed9eb47cd8c83e679547a7d55a6614ddce495a2360f4e7fab228033f | block 1925294 | LENDER total out 0.0180 ERG
-sent  | Create the Pool box with the Pool NFT and the whole yoloTESTv0 supply | 47615a2083f02f519bf23a63f61d3eaba1fe25070d902ff86d05a370fb79b302 | LENDER out 0.0120 ERG
-SETTLED | Create the Pool box with the Pool NFT and the whole yoloTESTv0 supply | 47615a2083f02f519bf23a63f61d3eaba1fe25070d902ff86d05a370fb79b302 | block 1925296 | LENDER total out 0.0300 ERG
-PASS | mined   | LOCK 10 test YOLO in Vault D for LENDER | tx 4f44b013494f, 1689 bytes, block 4848 | 
+sent  | Create the Relay E box, starting at YOLO header 4813 | 2bb96da8ed9eb47cd8c83e679547a7d55a6614ddce495a2360f4e7fab228033f | payer out 0.0120 ERG
+SETTLED | Create the Relay E box, starting at YOLO header 4813 | 2bb96da8ed9eb47cd8c83e679547a7d55a6614ddce495a2360f4e7fab228033f | block 1925294 | payer total out 0.0180 ERG
+sent  | Create the Pool box with the Pool NFT and the whole yoloTESTv0 supply | 47615a2083f02f519bf23a63f61d3eaba1fe25070d902ff86d05a370fb79b302 | payer out 0.0120 ERG
+SETTLED | Create the Pool box with the Pool NFT and the whole yoloTESTv0 supply | 47615a2083f02f519bf23a63f61d3eaba1fe25070d902ff86d05a370fb79b302 | block 1925296 | payer total out 0.0300 ERG
+PASS | mined   | LOCK 10 test YOLO in Vault D for the payer | tx 4f44b013494f, 1689 bytes, block 4848 | 
 PASS | proof   | Vault D box with the lock, on the YOLO test chain: 1323-byte box, 1905-byte proof, at block 4848 (210a4572b748)
-sent  | Relay E update: YOLO header 4814 | 3bddef00004b43a8fa5a9648895d3cd36f7ea7d0981b03b900b3cef64e15cb52 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4814 | 3bddef00004b43a8fa5a9648895d3cd36f7ea7d0981b03b900b3cef64e15cb52 | block 1925299 | LENDER total out 0.0320 ERG
-sent  | Relay E update: YOLO header 4815 | 08fe863a7a93bfaf3216a0719d02ea216e5899a850a5777ce3fed0691a25cc08 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4815 | 08fe863a7a93bfaf3216a0719d02ea216e5899a850a5777ce3fed0691a25cc08 | block 1925301 | LENDER total out 0.0340 ERG
-sent  | Relay E update: YOLO header 4816 | b22ae282aed31098c253cb66b1076201731233e93cae610f909158d87d58784c | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4816 | b22ae282aed31098c253cb66b1076201731233e93cae610f909158d87d58784c | block 1925302 | LENDER total out 0.0360 ERG
-sent  | Relay E update: YOLO header 4817 | 457712f4db548a8d331acb52c98598cc879e48b11d2bd993567a8e6fcd44c882 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4817 | 457712f4db548a8d331acb52c98598cc879e48b11d2bd993567a8e6fcd44c882 | block 1925303 | LENDER total out 0.0380 ERG
-sent  | Relay E update: YOLO header 4818 | 95bb0aca4cd067a68d44f4bc5a212d9e41bbb6d42c25f5074feaa6911460945a | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4818 | 95bb0aca4cd067a68d44f4bc5a212d9e41bbb6d42c25f5074feaa6911460945a | block 1925304 | LENDER total out 0.0400 ERG
-sent  | Relay E update: YOLO header 4819 | 6bda8b262392b3db124007c32c98c555d127f4a5e62796554ef17c61553c7a74 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4819 | 6bda8b262392b3db124007c32c98c555d127f4a5e62796554ef17c61553c7a74 | block 1925306 | LENDER total out 0.0420 ERG
-sent  | Relay E update: YOLO header 4820 | 03199cb9d0d0b66f85615790865751534eb1e1b88c9447fe17894d5586d4ca4e | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4820 | 03199cb9d0d0b66f85615790865751534eb1e1b88c9447fe17894d5586d4ca4e | block 1925308 | LENDER total out 0.0440 ERG
-sent  | Relay E update: YOLO header 4821 | 324a30d002ae38b7dc716b71e82b0559e38229549d47903a4602b6f22628f7ce | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4821 | 324a30d002ae38b7dc716b71e82b0559e38229549d47903a4602b6f22628f7ce | block 1925309 | LENDER total out 0.0460 ERG
-sent  | Relay E update: YOLO header 4822 | e76fc3c24b9b5ef8bfb0ab9478d39a0c76c9b41d3d8375982f74f73d3ba9017d | LENDER out 0.0020 ERG
+sent  | Relay E update: YOLO header 4814 | 3bddef00004b43a8fa5a9648895d3cd36f7ea7d0981b03b900b3cef64e15cb52 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4814 | 3bddef00004b43a8fa5a9648895d3cd36f7ea7d0981b03b900b3cef64e15cb52 | block 1925299 | payer total out 0.0320 ERG
+sent  | Relay E update: YOLO header 4815 | 08fe863a7a93bfaf3216a0719d02ea216e5899a850a5777ce3fed0691a25cc08 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4815 | 08fe863a7a93bfaf3216a0719d02ea216e5899a850a5777ce3fed0691a25cc08 | block 1925301 | payer total out 0.0340 ERG
+sent  | Relay E update: YOLO header 4816 | b22ae282aed31098c253cb66b1076201731233e93cae610f909158d87d58784c | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4816 | b22ae282aed31098c253cb66b1076201731233e93cae610f909158d87d58784c | block 1925302 | payer total out 0.0360 ERG
+sent  | Relay E update: YOLO header 4817 | 457712f4db548a8d331acb52c98598cc879e48b11d2bd993567a8e6fcd44c882 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4817 | 457712f4db548a8d331acb52c98598cc879e48b11d2bd993567a8e6fcd44c882 | block 1925303 | payer total out 0.0380 ERG
+sent  | Relay E update: YOLO header 4818 | 95bb0aca4cd067a68d44f4bc5a212d9e41bbb6d42c25f5074feaa6911460945a | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4818 | 95bb0aca4cd067a68d44f4bc5a212d9e41bbb6d42c25f5074feaa6911460945a | block 1925304 | payer total out 0.0400 ERG
+sent  | Relay E update: YOLO header 4819 | 6bda8b262392b3db124007c32c98c555d127f4a5e62796554ef17c61553c7a74 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4819 | 6bda8b262392b3db124007c32c98c555d127f4a5e62796554ef17c61553c7a74 | block 1925306 | payer total out 0.0420 ERG
+sent  | Relay E update: YOLO header 4820 | 03199cb9d0d0b66f85615790865751534eb1e1b88c9447fe17894d5586d4ca4e | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4820 | 03199cb9d0d0b66f85615790865751534eb1e1b88c9447fe17894d5586d4ca4e | block 1925308 | payer total out 0.0440 ERG
+sent  | Relay E update: YOLO header 4821 | 324a30d002ae38b7dc716b71e82b0559e38229549d47903a4602b6f22628f7ce | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4821 | 324a30d002ae38b7dc716b71e82b0559e38229549d47903a4602b6f22628f7ce | block 1925309 | payer total out 0.0460 ERG
+sent  | Relay E update: YOLO header 4822 | e76fc3c24b9b5ef8bfb0ab9478d39a0c76c9b41d3d8375982f74f73d3ba9017d | payer out 0.0020 ERG
 --- mainnet run at Ergo block 1925310, YOLO block 4896 ---
 --- mainnet run at Ergo block 1925311, YOLO block 4906 ---
-SETTLED | Relay E update: YOLO header 4822 | e76fc3c24b9b5ef8bfb0ab9478d39a0c76c9b41d3d8375982f74f73d3ba9017d | block 1925311 | LENDER total out 0.0480 ERG
-sent  | Relay E update: YOLO header 4823 | f541ea54fdaf310262d4ba097f10431b901880fb9a4b2c41d9d12e1db71f3842 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4823 | f541ea54fdaf310262d4ba097f10431b901880fb9a4b2c41d9d12e1db71f3842 | block 1925312 | LENDER total out 0.0500 ERG
-sent  | Relay E update: YOLO header 4824 | 067f68abe7dfbf4e821070c5c7539e50644e759bcc9b7c1c032bd431f34fc5df | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4824 | 067f68abe7dfbf4e821070c5c7539e50644e759bcc9b7c1c032bd431f34fc5df | block 1925313 | LENDER total out 0.0520 ERG
-sent  | Relay E update: YOLO header 4825 | b4087b505ea438ca6aef7c71a4e5a70631fe5475c4f21c8cb1484b464713a6c1 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4825 | b4087b505ea438ca6aef7c71a4e5a70631fe5475c4f21c8cb1484b464713a6c1 | block 1925315 | LENDER total out 0.0540 ERG
-sent  | Relay E update: YOLO header 4826 | 54abe4cb7c001eb7de6b4809c39238f6728058321f7b04817d4be4fdfd47d370 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4826 | 54abe4cb7c001eb7de6b4809c39238f6728058321f7b04817d4be4fdfd47d370 | block 1925317 | LENDER total out 0.0560 ERG
-sent  | Relay E update: YOLO header 4827 | 0ed487b9a420534c6d0b1cf2fbb21a58a3c071a0cad2c53a1f26d427a8e59b99 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4827 | 0ed487b9a420534c6d0b1cf2fbb21a58a3c071a0cad2c53a1f26d427a8e59b99 | block 1925318 | LENDER total out 0.0580 ERG
-sent  | Relay E update: YOLO header 4828 | 208abb1e1a1a10d495ef517b132cc9a031c0fc54e4a1a8a720794fba4bc00e4a | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4828 | 208abb1e1a1a10d495ef517b132cc9a031c0fc54e4a1a8a720794fba4bc00e4a | block 1925320 | LENDER total out 0.0600 ERG
-sent  | Relay E update: YOLO header 4829 | 16dfc451e591840c869fc50492b17fa0a3f340ad97710b99c9b75f767bb39bcd | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4829 | 16dfc451e591840c869fc50492b17fa0a3f340ad97710b99c9b75f767bb39bcd | block 1925322 | LENDER total out 0.0620 ERG
-sent  | Relay E update: YOLO header 4830 | 7f4870d2a3cee2e5c68c34bdabeb6fd91deb7dfc85b7ea7c0f73f8254e46e4fa | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4830 | 7f4870d2a3cee2e5c68c34bdabeb6fd91deb7dfc85b7ea7c0f73f8254e46e4fa | block 1925324 | LENDER total out 0.0640 ERG
-sent  | Relay E update: YOLO header 4831 | fecf089efeabf23b6b080b10c5e28f2ae3ff505b2cd9af629e9f31f88492343d | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4831 | fecf089efeabf23b6b080b10c5e28f2ae3ff505b2cd9af629e9f31f88492343d | block 1925326 | LENDER total out 0.0660 ERG
-sent  | Relay E update: YOLO header 4832 | 890ad0b975a49cdf7638e8db084d9d971402c2ca37e2a4e163508dc548e582a7 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4832 | 890ad0b975a49cdf7638e8db084d9d971402c2ca37e2a4e163508dc548e582a7 | block 1925328 | LENDER total out 0.0680 ERG
-sent  | Relay E update: YOLO header 4833 | cfa0b780d6bf377f69906ab71a758762f4845316fc0713928e6e6daa7d150f56 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4833 | cfa0b780d6bf377f69906ab71a758762f4845316fc0713928e6e6daa7d150f56 | block 1925330 | LENDER total out 0.0700 ERG
-sent  | Relay E update: YOLO header 4834 | 40f1f5d89902e9ebe3cfbc9604ab30bf67c4e03e7ac611a4aac245014e29bce3 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4834 | 40f1f5d89902e9ebe3cfbc9604ab30bf67c4e03e7ac611a4aac245014e29bce3 | block 1925331 | LENDER total out 0.0720 ERG
-sent  | Relay E update: YOLO header 4835 | 81a798954a0d2c533ff992dd0749a50c2e443b70860a091e6470766638bfb051 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4835 | 81a798954a0d2c533ff992dd0749a50c2e443b70860a091e6470766638bfb051 | block 1925333 | LENDER total out 0.0740 ERG
-sent  | Relay E update: YOLO header 4836 | ce4802ac322dc2c935f59419b04b360ee088098b1a2bffc42c750ba8931c2ef7 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4836 | ce4802ac322dc2c935f59419b04b360ee088098b1a2bffc42c750ba8931c2ef7 | block 1925334 | LENDER total out 0.0760 ERG
-sent  | Relay E update: YOLO header 4837 | d02cb83e987957aa4b4e848ce4658fb5f90d566b707185f0948a9a78d23f8531 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4837 | d02cb83e987957aa4b4e848ce4658fb5f90d566b707185f0948a9a78d23f8531 | block 1925335 | LENDER total out 0.0780 ERG
-sent  | Relay E update: YOLO header 4838 | 94308bee0c790fbc2c63337010159b4bab1783dc2619ec1d96ad05d8fcb2c52e | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4838 | 94308bee0c790fbc2c63337010159b4bab1783dc2619ec1d96ad05d8fcb2c52e | block 1925336 | LENDER total out 0.0800 ERG
-sent  | Relay E update: YOLO header 4839 | 1491302e9330538a3020ec66ff9035a0cf0f3be379b313b163a9fb9cee9f54a4 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4839 | 1491302e9330538a3020ec66ff9035a0cf0f3be379b313b163a9fb9cee9f54a4 | block 1925337 | LENDER total out 0.0820 ERG
-sent  | Relay E update: YOLO header 4840 | 1c2c3dbbe1910a2570a318380991eaf523e7f99deae4461138ed28814c2aebb2 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4840 | 1c2c3dbbe1910a2570a318380991eaf523e7f99deae4461138ed28814c2aebb2 | block 1925338 | LENDER total out 0.0840 ERG
-sent  | Relay E update: YOLO header 4841 | a9025decf19a65fda688de09f72d9e749846524fee6b1cf1603cf44f1cadf12d | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4841 | a9025decf19a65fda688de09f72d9e749846524fee6b1cf1603cf44f1cadf12d | block 1925339 | LENDER total out 0.0860 ERG
-sent  | Relay E update: YOLO header 4842 | ab1da42a8c013a548cb35172a4e359473d2de4ed42d2585851b7ba26d00757e1 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4842 | ab1da42a8c013a548cb35172a4e359473d2de4ed42d2585851b7ba26d00757e1 | block 1925341 | LENDER total out 0.0880 ERG
-sent  | Relay E update: YOLO header 4843 | 238efcc9a448af2def7f0933bf447d5eed300955a996ce20055165262d96431c | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4843 | 238efcc9a448af2def7f0933bf447d5eed300955a996ce20055165262d96431c | block 1925342 | LENDER total out 0.0900 ERG
-sent  | Relay E update: YOLO header 4844 | 1700e76637aa67a5ef8bb79eb2a6ed571a63c46db8345329ae1caff8f441d01b | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4844 | 1700e76637aa67a5ef8bb79eb2a6ed571a63c46db8345329ae1caff8f441d01b | block 1925343 | LENDER total out 0.0920 ERG
-sent  | Relay E update: YOLO header 4845 | a47adc339d0d24c828a03b279625009b6187dd5d13f8d46ec00b57e0bc754f47 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4845 | a47adc339d0d24c828a03b279625009b6187dd5d13f8d46ec00b57e0bc754f47 | block 1925345 | LENDER total out 0.0940 ERG
-sent  | Relay E update: YOLO header 4846 | 0729bfe26e055fcc11a8ab1d0031a8fcc843a7edb6f15805ae257bd2b7df67a3 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4846 | 0729bfe26e055fcc11a8ab1d0031a8fcc843a7edb6f15805ae257bd2b7df67a3 | block 1925346 | LENDER total out 0.0960 ERG
-sent  | Relay E update: YOLO header 4847 | ff8892c7b1a1bfdac03eba73cbfe4ba5637af7ea1ed46448a247ddbbf942bc08 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4847 | ff8892c7b1a1bfdac03eba73cbfe4ba5637af7ea1ed46448a247ddbbf942bc08 | block 1925347 | LENDER total out 0.0980 ERG
-sent  | Relay E update: YOLO header 4848 | 39f5f02e8fce54220d1a699cc2bf43ce3c4cddd1d82ff71717a0816b6370e3ec | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4848 | 39f5f02e8fce54220d1a699cc2bf43ce3c4cddd1d82ff71717a0816b6370e3ec | block 1925349 | LENDER total out 0.1000 ERG
-sent  | Relay E update: YOLO header 4849 | 12ff4ffd13b9b61c5322af0ee27c82b866e8d232679da2837ce7c3a5060a2a43 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4849 | 12ff4ffd13b9b61c5322af0ee27c82b866e8d232679da2837ce7c3a5060a2a43 | block 1925351 | LENDER total out 0.1020 ERG
-sent  | Relay E update: YOLO header 4850 | 389656a8245d5a069d796ccca595c713f43692556fb1d66416d247d39387c6b3 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4850 | 389656a8245d5a069d796ccca595c713f43692556fb1d66416d247d39387c6b3 | block 1925352 | LENDER total out 0.1040 ERG
-sent  | Relay E update: YOLO header 4851 | 8136117a6ce2bd9dbe26b8df5e84720e81ed27a227848e800428846d84ad0633 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4851 | 8136117a6ce2bd9dbe26b8df5e84720e81ed27a227848e800428846d84ad0633 | block 1925353 | LENDER total out 0.1060 ERG
-sent  | Relay E update: YOLO header 4852 | 09fca9611677385339a428e1fa4ca3f280ab268411c78760603719f659bfde82 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4852 | 09fca9611677385339a428e1fa4ca3f280ab268411c78760603719f659bfde82 | block 1925354 | LENDER total out 0.1080 ERG
-sent  | Relay E update: YOLO header 4853 | 6a5f2de67ec8d9808936250a774957030ee54419609bc781b590d849f1c081ee | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4853 | 6a5f2de67ec8d9808936250a774957030ee54419609bc781b590d849f1c081ee | block 1925356 | LENDER total out 0.1100 ERG
-sent  | Relay E update: YOLO header 4854 | dcda4d12c6b27ba94502f5e442737633b2f4f82f17a09ea90a1df825b68b8a37 | LENDER out 0.0020 ERG
-SETTLED | Relay E update: YOLO header 4854 | dcda4d12c6b27ba94502f5e442737633b2f4f82f17a09ea90a1df825b68b8a37 | block 1925358 | LENDER total out 0.1120 ERG
+SETTLED | Relay E update: YOLO header 4822 | e76fc3c24b9b5ef8bfb0ab9478d39a0c76c9b41d3d8375982f74f73d3ba9017d | block 1925311 | payer total out 0.0480 ERG
+sent  | Relay E update: YOLO header 4823 | f541ea54fdaf310262d4ba097f10431b901880fb9a4b2c41d9d12e1db71f3842 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4823 | f541ea54fdaf310262d4ba097f10431b901880fb9a4b2c41d9d12e1db71f3842 | block 1925312 | payer total out 0.0500 ERG
+sent  | Relay E update: YOLO header 4824 | 067f68abe7dfbf4e821070c5c7539e50644e759bcc9b7c1c032bd431f34fc5df | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4824 | 067f68abe7dfbf4e821070c5c7539e50644e759bcc9b7c1c032bd431f34fc5df | block 1925313 | payer total out 0.0520 ERG
+sent  | Relay E update: YOLO header 4825 | b4087b505ea438ca6aef7c71a4e5a70631fe5475c4f21c8cb1484b464713a6c1 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4825 | b4087b505ea438ca6aef7c71a4e5a70631fe5475c4f21c8cb1484b464713a6c1 | block 1925315 | payer total out 0.0540 ERG
+sent  | Relay E update: YOLO header 4826 | 54abe4cb7c001eb7de6b4809c39238f6728058321f7b04817d4be4fdfd47d370 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4826 | 54abe4cb7c001eb7de6b4809c39238f6728058321f7b04817d4be4fdfd47d370 | block 1925317 | payer total out 0.0560 ERG
+sent  | Relay E update: YOLO header 4827 | 0ed487b9a420534c6d0b1cf2fbb21a58a3c071a0cad2c53a1f26d427a8e59b99 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4827 | 0ed487b9a420534c6d0b1cf2fbb21a58a3c071a0cad2c53a1f26d427a8e59b99 | block 1925318 | payer total out 0.0580 ERG
+sent  | Relay E update: YOLO header 4828 | 208abb1e1a1a10d495ef517b132cc9a031c0fc54e4a1a8a720794fba4bc00e4a | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4828 | 208abb1e1a1a10d495ef517b132cc9a031c0fc54e4a1a8a720794fba4bc00e4a | block 1925320 | payer total out 0.0600 ERG
+sent  | Relay E update: YOLO header 4829 | 16dfc451e591840c869fc50492b17fa0a3f340ad97710b99c9b75f767bb39bcd | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4829 | 16dfc451e591840c869fc50492b17fa0a3f340ad97710b99c9b75f767bb39bcd | block 1925322 | payer total out 0.0620 ERG
+sent  | Relay E update: YOLO header 4830 | 7f4870d2a3cee2e5c68c34bdabeb6fd91deb7dfc85b7ea7c0f73f8254e46e4fa | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4830 | 7f4870d2a3cee2e5c68c34bdabeb6fd91deb7dfc85b7ea7c0f73f8254e46e4fa | block 1925324 | payer total out 0.0640 ERG
+sent  | Relay E update: YOLO header 4831 | fecf089efeabf23b6b080b10c5e28f2ae3ff505b2cd9af629e9f31f88492343d | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4831 | fecf089efeabf23b6b080b10c5e28f2ae3ff505b2cd9af629e9f31f88492343d | block 1925326 | payer total out 0.0660 ERG
+sent  | Relay E update: YOLO header 4832 | 890ad0b975a49cdf7638e8db084d9d971402c2ca37e2a4e163508dc548e582a7 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4832 | 890ad0b975a49cdf7638e8db084d9d971402c2ca37e2a4e163508dc548e582a7 | block 1925328 | payer total out 0.0680 ERG
+sent  | Relay E update: YOLO header 4833 | cfa0b780d6bf377f69906ab71a758762f4845316fc0713928e6e6daa7d150f56 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4833 | cfa0b780d6bf377f69906ab71a758762f4845316fc0713928e6e6daa7d150f56 | block 1925330 | payer total out 0.0700 ERG
+sent  | Relay E update: YOLO header 4834 | 40f1f5d89902e9ebe3cfbc9604ab30bf67c4e03e7ac611a4aac245014e29bce3 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4834 | 40f1f5d89902e9ebe3cfbc9604ab30bf67c4e03e7ac611a4aac245014e29bce3 | block 1925331 | payer total out 0.0720 ERG
+sent  | Relay E update: YOLO header 4835 | 81a798954a0d2c533ff992dd0749a50c2e443b70860a091e6470766638bfb051 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4835 | 81a798954a0d2c533ff992dd0749a50c2e443b70860a091e6470766638bfb051 | block 1925333 | payer total out 0.0740 ERG
+sent  | Relay E update: YOLO header 4836 | ce4802ac322dc2c935f59419b04b360ee088098b1a2bffc42c750ba8931c2ef7 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4836 | ce4802ac322dc2c935f59419b04b360ee088098b1a2bffc42c750ba8931c2ef7 | block 1925334 | payer total out 0.0760 ERG
+sent  | Relay E update: YOLO header 4837 | d02cb83e987957aa4b4e848ce4658fb5f90d566b707185f0948a9a78d23f8531 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4837 | d02cb83e987957aa4b4e848ce4658fb5f90d566b707185f0948a9a78d23f8531 | block 1925335 | payer total out 0.0780 ERG
+sent  | Relay E update: YOLO header 4838 | 94308bee0c790fbc2c63337010159b4bab1783dc2619ec1d96ad05d8fcb2c52e | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4838 | 94308bee0c790fbc2c63337010159b4bab1783dc2619ec1d96ad05d8fcb2c52e | block 1925336 | payer total out 0.0800 ERG
+sent  | Relay E update: YOLO header 4839 | 1491302e9330538a3020ec66ff9035a0cf0f3be379b313b163a9fb9cee9f54a4 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4839 | 1491302e9330538a3020ec66ff9035a0cf0f3be379b313b163a9fb9cee9f54a4 | block 1925337 | payer total out 0.0820 ERG
+sent  | Relay E update: YOLO header 4840 | 1c2c3dbbe1910a2570a318380991eaf523e7f99deae4461138ed28814c2aebb2 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4840 | 1c2c3dbbe1910a2570a318380991eaf523e7f99deae4461138ed28814c2aebb2 | block 1925338 | payer total out 0.0840 ERG
+sent  | Relay E update: YOLO header 4841 | a9025decf19a65fda688de09f72d9e749846524fee6b1cf1603cf44f1cadf12d | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4841 | a9025decf19a65fda688de09f72d9e749846524fee6b1cf1603cf44f1cadf12d | block 1925339 | payer total out 0.0860 ERG
+sent  | Relay E update: YOLO header 4842 | ab1da42a8c013a548cb35172a4e359473d2de4ed42d2585851b7ba26d00757e1 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4842 | ab1da42a8c013a548cb35172a4e359473d2de4ed42d2585851b7ba26d00757e1 | block 1925341 | payer total out 0.0880 ERG
+sent  | Relay E update: YOLO header 4843 | 238efcc9a448af2def7f0933bf447d5eed300955a996ce20055165262d96431c | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4843 | 238efcc9a448af2def7f0933bf447d5eed300955a996ce20055165262d96431c | block 1925342 | payer total out 0.0900 ERG
+sent  | Relay E update: YOLO header 4844 | 1700e76637aa67a5ef8bb79eb2a6ed571a63c46db8345329ae1caff8f441d01b | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4844 | 1700e76637aa67a5ef8bb79eb2a6ed571a63c46db8345329ae1caff8f441d01b | block 1925343 | payer total out 0.0920 ERG
+sent  | Relay E update: YOLO header 4845 | a47adc339d0d24c828a03b279625009b6187dd5d13f8d46ec00b57e0bc754f47 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4845 | a47adc339d0d24c828a03b279625009b6187dd5d13f8d46ec00b57e0bc754f47 | block 1925345 | payer total out 0.0940 ERG
+sent  | Relay E update: YOLO header 4846 | 0729bfe26e055fcc11a8ab1d0031a8fcc843a7edb6f15805ae257bd2b7df67a3 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4846 | 0729bfe26e055fcc11a8ab1d0031a8fcc843a7edb6f15805ae257bd2b7df67a3 | block 1925346 | payer total out 0.0960 ERG
+sent  | Relay E update: YOLO header 4847 | ff8892c7b1a1bfdac03eba73cbfe4ba5637af7ea1ed46448a247ddbbf942bc08 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4847 | ff8892c7b1a1bfdac03eba73cbfe4ba5637af7ea1ed46448a247ddbbf942bc08 | block 1925347 | payer total out 0.0980 ERG
+sent  | Relay E update: YOLO header 4848 | 39f5f02e8fce54220d1a699cc2bf43ce3c4cddd1d82ff71717a0816b6370e3ec | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4848 | 39f5f02e8fce54220d1a699cc2bf43ce3c4cddd1d82ff71717a0816b6370e3ec | block 1925349 | payer total out 0.1000 ERG
+sent  | Relay E update: YOLO header 4849 | 12ff4ffd13b9b61c5322af0ee27c82b866e8d232679da2837ce7c3a5060a2a43 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4849 | 12ff4ffd13b9b61c5322af0ee27c82b866e8d232679da2837ce7c3a5060a2a43 | block 1925351 | payer total out 0.1020 ERG
+sent  | Relay E update: YOLO header 4850 | 389656a8245d5a069d796ccca595c713f43692556fb1d66416d247d39387c6b3 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4850 | 389656a8245d5a069d796ccca595c713f43692556fb1d66416d247d39387c6b3 | block 1925352 | payer total out 0.1040 ERG
+sent  | Relay E update: YOLO header 4851 | 8136117a6ce2bd9dbe26b8df5e84720e81ed27a227848e800428846d84ad0633 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4851 | 8136117a6ce2bd9dbe26b8df5e84720e81ed27a227848e800428846d84ad0633 | block 1925353 | payer total out 0.1060 ERG
+sent  | Relay E update: YOLO header 4852 | 09fca9611677385339a428e1fa4ca3f280ab268411c78760603719f659bfde82 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4852 | 09fca9611677385339a428e1fa4ca3f280ab268411c78760603719f659bfde82 | block 1925354 | payer total out 0.1080 ERG
+sent  | Relay E update: YOLO header 4853 | 6a5f2de67ec8d9808936250a774957030ee54419609bc781b590d849f1c081ee | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4853 | 6a5f2de67ec8d9808936250a774957030ee54419609bc781b590d849f1c081ee | block 1925356 | payer total out 0.1100 ERG
+sent  | Relay E update: YOLO header 4854 | dcda4d12c6b27ba94502f5e442737633b2f4f82f17a09ea90a1df825b68b8a37 | payer out 0.0020 ERG
+SETTLED | Relay E update: YOLO header 4854 | dcda4d12c6b27ba94502f5e442737633b2f4f82f17a09ea90a1df825b68b8a37 | block 1925358 | payer total out 0.1120 ERG
 note  | claim: amount 10000000000; header 4848 on best chain: true; relay tip 4854
-sent  | Claim 10 yoloTESTv0 from the Pool, against the YOLO lock proven through Relay E | 0f5836a20387243e11b6addf9ffa4bc4372d5fd2f4bad5e6c09f827d00a1b636 | LENDER out 0.0020 ERG
-SETTLED | Claim 10 yoloTESTv0 from the Pool, against the YOLO lock proven through Relay E | 0f5836a20387243e11b6addf9ffa4bc4372d5fd2f4bad5e6c09f827d00a1b636 | block 1925360 | LENDER total out 0.1140 ERG
-sent  | Return 4 yoloTESTv0 to the Pool; 6 come back to LENDER | 77251b1f0a2885e25c977563785d257b162bb761e5e2bad7cedcf7f7eecf2510 | LENDER out 0.0020 ERG
-SETTLED | Return 4 yoloTESTv0 to the Pool; 6 come back to LENDER | 77251b1f0a2885e25c977563785d257b162bb761e5e2bad7cedcf7f7eecf2510 | block 1925362 | LENDER total out 0.1160 ERG
+sent  | Claim 10 yoloTESTv0 from the Pool, against the YOLO lock proven through Relay E | 0f5836a20387243e11b6addf9ffa4bc4372d5fd2f4bad5e6c09f827d00a1b636 | payer out 0.0020 ERG
+SETTLED | Claim 10 yoloTESTv0 from the Pool, against the YOLO lock proven through Relay E | 0f5836a20387243e11b6addf9ffa4bc4372d5fd2f4bad5e6c09f827d00a1b636 | block 1925360 | payer total out 0.1140 ERG
+sent  | Return 4 yoloTESTv0 to the Pool; 6 come back to the payer | 77251b1f0a2885e25c977563785d257b162bb761e5e2bad7cedcf7f7eecf2510 | payer out 0.0020 ERG
+SETTLED | Return 4 yoloTESTv0 to the Pool; 6 come back to the payer | 77251b1f0a2885e25c977563785d257b162bb761e5e2bad7cedcf7f7eecf2510 | block 1925362 | payer total out 0.1160 ERG
 proof | Pool box on Ergo mainnet: 1477-byte box, 2332-byte proof, at Ergo block 1925362
 PASS | mined   | create Relay Y2, starting at Ergo mainnet header 1925362: box 409bb2cc3909, 565-byte script, tx 1162 bytes, block 5126
 PASS | mined   | Relay Y2: Ergo mainnet header 1925363 | tx 625c3692d5fc, 1731 bytes, block 5152 | relay tip now 1925363; headers held 2
@@ -120,5 +120,5 @@ PASS | mined   | Relay Y2: Ergo mainnet header 1925366 | tx ef74c5bd9085, 1940 b
 PASS | mined   | Relay Y2: Ergo mainnet header 1925367 | tx 3169f24ca2fe, 1940 bytes, block 5160 | relay tip now 1925367; headers held 6
 PASS | mined   | Relay Y2: Ergo mainnet header 1925368 | tx a9c8f10aa1a4, 1940 bytes, block 5162 | relay tip now 1925368; headers held 7
 PASS | mined   | RELEASE 4 test YOLO from Vault D, against the return proven on Ergo mainnet | tx 3ce6635514e9, 6378 bytes, block 5164 | amount 4000000000; header 1925362 on best chain: true; relay tip 1925368
-PASS | books | Vault D holds 6.0 test YOLO; yoloTESTv0 outside the Pool 6.0; LENDER ERG out 0.1160
+PASS | books | Vault D holds 6.0 test YOLO; yoloTESTv0 outside the Pool 6.0; payer ERG out 0.1160
 mainnet run finished

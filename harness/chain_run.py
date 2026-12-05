@@ -6,7 +6,7 @@ import json, subprocess, sys, time, urllib.request, urllib.error, os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NODE = "http://127.0.0.1:9062"
-KEY = open("/home/cq/working-files/yolo-devnet/api-key.txt").read().strip()
+KEY = open(os.environ["YOLO_API_KEY_FILE"]).read().strip()   # path to a file holding the test node's API key
 STATE_F = os.path.join(HERE, "run-state.json")
 OUT_F = os.path.join(HERE, "results-chain.txt")
 FEE = 5000000
