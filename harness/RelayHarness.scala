@@ -128,6 +128,19 @@ object RelayHarness {
     b(o) = (nBits >> 24).toByte; b(o + 1) = (nBits >> 16).toByte; b(o + 2) = (nBits >> 8).toByte; b(o + 3) = nBits.toByte
     minedHeader(h.height, mineYolo(b, h.height, nBits, from), "remined")
   }
+  // A header's bytes with another nBits or another parent id. The work no longer holds: for TEST ONLY relays without
+  // the proof-of-work check.
+  def setNBits(nb: Long): Array[Byte] => Array[Byte] = b => { val o = nBitsAt(b)
+    b(o) = (nb >> 24).toByte; b(o + 1) = (nb >> 16).toByte; b(o + 2) = (nb >> 8).toByte; b(o + 3) = nb.toByte; b }
+  def setParentId(p: Array[Byte]): Array[Byte] => Array[Byte] = b => { System.arraycopy(p, 0, b, 1, 32); b }
+  // One difficulty under two nBits encodings, from nb: n0, nb with the low mantissa byte 0, and alt, the same value
+  // with the exponent one up and the mantissa shifted down a byte.
+  def twoEncodings(nb: Long): (Long, Long) = {
+    val n0 = nb & 0xFFFFFF00L; val size = (n0 >> 24) & 0xff; val m = n0 & 0xffffffL
+    val alt = ((size + 1) << 24) | (m >> 8)
+    require(NBitsUtils.decodeCompactBits(alt) == NBitsUtils.decodeCompactBits(n0) && alt != n0, "no second encoding")
+    (n0, alt)
+  }
   // A YOLO header with its size byte set to 1, mined again: the YOLO rule as the relay computes it covers the raw bytes.
   def sizeByteOneYolo(h: H, from: Long): H = { val b = h.bytes.clone(); b(sizeByteAt(b)) = 1; minedHeader(h.height, mineYolo(b, h.height, h.nBits, from), "size byte 1") }
   // A version 1 header made from a version 2+ one: no size byte, and the version 1 solution (key, w, an 8-byte n, then
@@ -354,9 +367,18 @@ object RelayHarness {
     check(f"at the boundary, down to ${edge.diff.toDouble / dnOk.toDouble}%.4fx", true, submit(relayTree, parentWith(dnOk), edge)._1)
     check(f"at the boundary, down to ${edge.diff.toDouble / dnBad.toDouble}%.4fx", false, submit(relayTree, parentWith(dnBad), edge)._1)
     // The decoded difficulties are compared inside an epoch. None of the real Ergo nBits here has a second encoding
-    // (the low byte of each mantissa is not 0), so the same-difficulty cases are on Relay E, with YOLO headers.
+    // (the low byte of each mantissa is not 0), so the same-difficulty cases with real work are on Relay E, with YOLO headers.
     check("inside an epoch, parent recorded one mantissa step above (nBits + 1)", false,
       submit(relayTree, start(par.id, par.height, par.nBits + 1, NBitsUtils.decodeCompactBits(par.nBits + 1)), c)._1)
+    // The same on Relay Y, TEST ONLY: a relay without the proof-of-work check, since no such Ergo header can be mined
+    // here. 1924817 (inside an epoch) is given nBits n0 or alt, two encodings of one difficulty.
+    val yNoPow = compile(withoutCheck(relaySrc, "hdr.checkPow"))
+    val (n0, alt) = twoEncodings(f(1924817).nBits)
+    val cAlt = rebuilt(f(1924817), setNBits(alt)); val cN0 = rebuilt(f(1924817), setNBits(n0))
+    println(f"      TEST ONLY relay without the proof-of-work check; n0 = 0x$n0%08x, alt = 0x$alt%08x, both ${NBitsUtils.decodeCompactBits(n0)}")
+    check("TEST ONLY: parent recorded under n0, child carrying alt (same difficulty)", true, submit(yNoPow, start(p.id, p.height, n0, p.diff), cAlt)._1)
+    check("TEST ONLY: parent recorded under alt, child carrying n0", true, submit(yNoPow, start(p.id, p.height, alt, p.diff), cN0)._1)
+    check("TEST ONLY control: parent recorded under n0 + 0x100 (another difficulty)", false, submit(yNoPow, start(p.id, p.height, n0 + 0x100, p.diff), cN0)._1)
 
     println("\n== Relay Y: the cumulative work bytes must be the work's toBytes ==")
     val w17 = (f(1924816).diff + f(1924817).diff).toByteArray

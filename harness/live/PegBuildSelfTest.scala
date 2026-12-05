@@ -343,6 +343,16 @@ object PegBuildSelfTest {
       "value" -> COIN.toString, "height" -> E.toString, "mintFrom" -> hex(pauseENft), "confirmLocked" -> COIN.toString), peS)
     runSame("command line: start-relay relay_y_v0, the same spec", "start-relay", Map("dir" -> dir, "file" -> "relay_y_v0.es", "relayNft" -> hex(relayYNft),
       "headers" -> args(1), "start" -> hex(e(1924816).id), "value" -> COIN.toString, "height" -> Y.toString, "mintFrom" -> hex(relayYNft)), relayBuilt("relay_y_v0.es"))
+    // A start header whose ignored size byte is 1, its id the hash of the edited bytes: no child of it could ever be
+    // recorded. The real header above is accepted.
+    val size1 = rebuilt(e(1924816), bs => { bs(RelayHarness.sizeByteAt(bs)) = 1; bs })
+    refused("start: relay_y_v0 on a header whose ignored size byte is 1 (not its canonical bytes)")(
+      startRelay(relays("relay_y_v0.es"), hex(relayYNft), size1, COIN, Y, Some(hex(relayYNft)), Opts()))
+    val size1File = { val f = java.nio.file.Files.createTempFile("peg-build-header", ".txt"); f.toFile.deleteOnExit()
+      java.nio.file.Files.write(f, s"${size1.height} ${hex(size1.id)} ${hex(size1.bytes)}\n".getBytes); f.toString }
+    fact("command line: start-relay naming that header: refused, its bytes are not its canonical serialisation", Try(run("start-relay",
+      Map("dir" -> dir, "file" -> "relay_y_v0.es", "relayNft" -> hex(relayYNft), "headers" -> size1File, "start" -> hex(size1.id), "value" -> COIN.toString,
+        "height" -> Y.toString, "mintFrom" -> hex(relayYNft)))) match { case Failure(e: BuildError) => e.msg.contains("not its canonical serialisation"); case _ => false })
 
     // ================= pair-check =================
     println("\n== pair-check: the six boxes, each under its file with the ids the others carry ==")
@@ -508,16 +518,24 @@ object PegBuildSelfTest {
     fact("  the claim spec: Pool first, relay and pause box as data inputs 0 and 1, two outputs",
       j.contains("\"inputs\":[{\"boxId\":\"" + hex(c0.spec.ins.head.box.id) + "\"") &&
         j.contains("\"dataInputs\":[{\"boxId\":\"" + hex(c0.spec.data(0).id) + "\"},{\"boxId\":\"" + hex(c0.spec.data(1).id) + "\"}]") && c0.spec.outs.size == 2)
+    because(c0, "Pool script checked: pool_v0.es")
+    fact("  no note of the number paid under another row (nothing was paid)", !c0.spec.notes.exists(_.contains("under another row")))
     because(doClaim("claim lock 0 a second time (expect=refuse)", 0, E + 11, false), "already in the paid registry")
     built("  control: the same claim against the Pool box before lock 0 was paid", true)(claimSpec(0, E + 11, Opts(), self = Some(poolBefore0), paid = Some(Vector())))
+    // The Pool box spent must be pool_v0.es with the relay's, the pause box's and the proven Vault box's NFTs.
+    val poolYPauseTree = compileFile(dir, "pool_v0.es", poolArgs + ("PAUSE_NFT" -> hex(pauseYNft))).tree
+    fact("  the same claim from a Pool compiled with the YOLO pause box's id: refused by the builder, naming pool_v0.es",
+      Try(claimSpec(0, E + 11, Opts(), self = Some(withTree(poolBefore0, poolYPauseTree)), paid = Some(Vector()))) match {
+        case Failure(e: BuildError) => e.msg.contains("its script is not pool_v0.es"); case _ => false })
     refused("  the same without expect=refuse: the builder will not make it")(claimSpec(0, E + 11, Opts()))
     // The registry key is blake2b256(key ++ row); worked out here without PegBuild.paidKey.
     fact("  the Pool's R4 after claim 0: blake2b256(key(0) ++ row) -> row, nothing else",
       regHex(pool, R4) == ser(treeC(Vector((Blake2b256(key(0) ++ locks(0)._2), locks(0)._2)))))
     // Another row under number 0 (the wallet box of P7 stands in for a false YOLO state) is another record.
-    built("claim of another row under lock number 0, after lock 0 was paid: another record", true)({
+    val anotherRow = built("claim of another row under lock number 0, after lock 0 was paid: another record", true)({
       val (fh, fproof, frelay, fst) = proveIn(forged, yoloBase, 720, 0, "relay_e_v0.es", relayENft, 6 * COIN)
       claim(pool, pPaid, returns, frelay, fst, pauseE, fh, boxBytes(forged), forgedRows, fproof, 0, thief, 1000000L, E + 11, Opts()) })
+    because(anotherRow, "record 0 is already paid here under another row")
     // A row the Vault could not have written: 1 unit, below MIN_LOCK.
     val tinyRows: Rows = Vector((key(0), Blake2b256(thief.bytes) ++ long8(1L)))
     val tiny = new ErgoBox(COIN, other, tokens(vaultNft), Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]](R4 -> treeC(tinyRows)),
@@ -526,6 +544,29 @@ object PegBuildSelfTest {
       val (th, tproof, trelay, tst) = proveIn(tiny, yoloBase, 720, 0, "relay_e_v0.es", relayENft, 6 * COIN)
       claim(pool, pPaid, returns, trelay, tst, pauseE, th, boxBytes(tiny), tinyRows, tproof, 0, thief, 1000000L, E + 11, Opts(expectRefuse = true)) })
     because(tinyClaim, "outside the bounds")
+    // The amount bounds, from a forged source box of the same kind (it carries the other side's NFT) holding one row at
+    // record number 50: the other side's minimum less one is refused and the minimum accepted at the same height; half
+    // the cap plus one is refused and half the cap accepted in a fresh window. A claim reads a forged Vault box, a release
+    // a forged Pool box. The Pool's window opened at E + 10, so its fresh window is at E + 730; the Vault's R7 is still
+    // (0, 0), so every release at Y + 11 opens a fresh window.
+    def boundPayout(name: String, isVault: Boolean, amount: Long, h: Int, want: Boolean): Built = built(name, want)({
+      val rows: Rows = Vector((key(50), Blake2b256(thief.bytes) ++ long8(amount)))
+      val regs: Map[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]] =
+        if (isVault) Map(R4 -> treeC(Vector()), R5 -> treeC(rows)) else Map(R4 -> treeC(rows))
+      val src = new ErgoBox(COIN, other, tokens(if (isVault) poolNft else vaultNft), regs,
+        scorex.util.bytesToId(Blake2b256(s"forged ${if (isVault) "Pool" else "Vault"} box, a row of $amount".getBytes)), 0.toShort, if (isVault) E - 5 else Y - 5)
+      if (isVault) { val (hd, pf, relay, st) = proveIn(src, ergoBase, 30, 0, "relay_y_v0.es", relayYNft, COIN)
+        release(vault, locks, vPaid, relay, st, pauseY, hd, boxBytes(src), rows, pf, 50, thief, h, Opts(expectRefuse = !want)) }
+      else { val (hd, pf, relay, st) = proveIn(src, yoloBase, 720, 0, "relay_e_v0.es", relayENft, 6 * COIN)
+        claim(pool, pPaid, returns, relay, st, pauseE, hd, boxBytes(src), rows, pf, 50, thief, 1000000L, h, Opts(expectRefuse = !want)) }
+    })
+    for ((isVault, minName, minimum, hMin, hHalf) <- Seq((false, "the Vault's MIN_LOCK", MIN_LOCK, E + 11, E + 730), (true, "the Pool's MIN_RETURN", MIN_RETURN, Y + 11, Y + 11))) {
+      val kind = if (isVault) "release" else "claim"
+      because(boundPayout(s"$kind of a forged row of $minName less one at $hMin (expect=refuse)", isVault, minimum - 1, hMin, false), "outside the bounds")
+      boundPayout(s"  control: $kind of a forged row of exactly $minName at $hMin", isVault, minimum, hMin, true)
+      because(boundPayout(s"$kind of a forged row of LIMIT / 2 + 1 at $hHalf, a fresh window (expect=refuse)", isVault, LIMIT / 2 + 1, hHalf, false), "outside the bounds")
+      boundPayout(s"  control: $kind of a forged row of exactly LIMIT / 2 at $hHalf, a fresh window", isVault, LIMIT / 2, hHalf, true)
+    }
     refused("paid list naming the same number and row twice")(paidRows(s"0:${hex(rec)}:${5 * COIN},0:${hex(rec)}:${5 * COIN}", "paid"))
     fact("paid list naming number 0 with two different rows: two records, each under blake2b256(key ++ row)",
       Try(paidRows(s"0:${hex(rec)}:${5 * COIN},0:${hex(rec)}:${6 * COIN}", "paid")).toOption.exists(r =>
@@ -539,11 +580,14 @@ object PegBuildSelfTest {
     val rl0 = releaseSpec(0, Y + 11, Opts())
     fact("a release's funding brings nothing but the fee", rl0.done.fundValue == 0L && rl0.done.fundTokens.isEmpty && rt(rl0))
     val vaultBefore0 = vault
-    doRelease("release return 0: 2,000 YOLO", 0, Y + 11, true)
+    because(doRelease("release return 0: 2,000 YOLO", 0, Y + 11, true), "Vault script checked: vault_v0.es")
     fact("  the Vault's R5 after release 0: blake2b256(key(0) ++ row) -> row, nothing else",
       regHex(vault, R5) == ser(treeC(Vector((Blake2b256(key(0) ++ returns(0)._2), returns(0)._2)))))
     because(doRelease("release return 0 a second time (expect=refuse)", 0, Y + 12, false), "already in the paid registry")
     built("  control: the same release against the Vault box before return 0 was paid", true)(releaseSpec(0, Y + 12, Opts(), self = Some(vaultBefore0), paid = Some(Vector())))
+    fact("  the same release from a Vault compiled with the Ergo pause box's id: refused by the builder, naming vault_v0.es",
+      Try(releaseSpec(0, Y + 12, Opts(), self = Some(withTree(vaultBefore0, ergoPauseTree)), paid = Some(Vector()))) match {
+        case Failure(e: BuildError) => e.msg.contains("its script is not vault_v0.es"); case _ => false })
     // A state proof that does not show the source box under the header: a refusal (nothing printed), also with
     // expect=refuse, so that a refuse spec is refused for the reason it names and not for its proof.
     def badProof(isVault: Boolean, n: Long, h: Int): Built = if (isVault) {

@@ -197,6 +197,8 @@ object PegHarness {
     Seq("script is the published one" -> (hex(b.ergoTree.bytes) == hex(script.bytes)),
       "tokens are exactly the relay NFT" -> (toks(b) == Seq((hex(nft), 1L))),
       "start header bytes hash to the stated id" -> (hex(Blake2b256(start.bytes)) == hex(start.id) && hex(start.parsed.id.toArray) == hex(start.id)),
+      "start header bytes are its canonical serialisation, version 2 or more" ->
+        scala.util.Try(java.util.Arrays.equals(serialized(start), start.bytes) && start.parsed.version >= 2).getOrElse(false),
       "best-chain tree holds the start header and nothing else" -> isTree(reg(b, R4), tree(best.digest)),
       "all-headers tree holds the start header's row and nothing else" -> isTree(reg(b, R5), tree(all.digest)),
       "tip is the start header" -> (reg(b, R6) == start.height && (reg(b, R7) match { case c: sigma.Coll[_] => hex(c.toArray.map(_.asInstanceOf[Byte])) == hex(start.id); case _ => false })),
@@ -493,6 +495,10 @@ object PegHarness {
     verdict("Relay Y whose tip is not the start header", false, startCheckRelay(rb(startAt(startH).copy(tipId = Blake2b256("x".getBytes))), relayTree0, relayYNft, startH))
     verdict("Relay Y whose start header was edited (id no longer matches)", false,
       startCheckRelay(rb(startAt(startH)), relayTree0, relayYNft, startH.copy(bytes = { val x = startH.bytes.clone(); x(140) = (x(140) ^ 1).toByte; x })))
+    // The ignored size byte set to 1: the id is the hash of the edited bytes, so the box matches it, but no child of this
+    // header could ever be recorded (the relay refuses bytes that are not a header's own serialisation).
+    val size1 = rebuilt(startH, bs => { bs(sizeByteAt(bs)) = 1; bs })
+    verdict("Relay Y started on a header whose ignored size byte is 1 (id of the edited bytes)", false, startCheckRelay(rb(startAt(size1)), relayTree0, relayYNft, size1))
     verdict("Relay Y under a different script", false, startCheckRelay(rb(startAt(startH), otherTree), relayTree0, relayYNft, startH))
 
     // ---------- the cap pair R7 a new Vault or Pool starts with ----------
@@ -538,8 +544,14 @@ object PegHarness {
       check(s"$tag   next block: new window, start set $slack back to ${w2 - slack}", false, p(s, 2, w2, Bend(capStart = Some(w2 - slack)))._1)
       r = p(s, 2, w2); check(s"$tag   next block: new window, start = HEIGHT ($w2)", true, r._1); s = r._2
       r = p(s, 3, w2); check(s"$tag   5,022 more in that window: 10,044", true, r._1); s = r._2
-      check(s"$tag   reset at ${w2 + window - slack}, its start + WINDOW - SLACK, count restarted", false,
+      check(s"$tag   reset at ${w2 + window - slack}, its start + WINDOW - SLACK, count restarted: follows from the unchanged not-fresh rule", false,
         p(s, 4, w2 + window - slack, Bend(capStart = Some(w2 + window - slack), capUsed = Some(5022 * YOLO)))._1)
+      // The state the old rule allowed: this window's start set SLACK back, to w2 - SLACK. The next window may not start
+      // before w2 - SLACK + WINDOW, so at that HEIGHT a start set SLACK back is refused (the old rule took it).
+      val back = s.copy(capStart = w2 - slack); val hR = w2 - slack + window
+      check(s"$tag   window started SLACK back (${w2 - slack}): reset at $hR, start set SLACK back (${hR - slack})", false,
+        p(back, 4, hR, Bend(capStart = Some(hR - slack)))._1)
+      check(s"$tag     the same reset, start = HEIGHT ($hR)", true, p(back, 4, hR)._1)
       r = p(s, 4, w3); check(s"$tag   at $w3, $w2 + WINDOW: a third window", true, r._1); s = r._2
       r = p(s, 5, w3); check(s"$tag   5,022 more in the third window: 10,044", true, r._1); s = r._2
       println(s"      $tag 30,132 out between blocks $first and $w3, ${w3 - first + 1} blocks (WINDOW is $window); the most out in any " +
@@ -562,8 +574,14 @@ object PegHarness {
       check(s"$tag   start = old start + WINDOW (${c + window}), the earliest allowed", true, p(s, 0, hA, Bend(capStart = Some(c + window))))
       check(s"$tag   start one block before that (${c + window - 1})", false, p(s, 0, hA, Bend(capStart = Some(c + window - 1))))
       check(s"$tag   start one block ahead of HEIGHT (${hA + 1})", false, p(s, 0, hA, Bend(capStart = Some(hA + 1))))
-      check(s"$tag reset at ${c + window - slack}, old start + WINDOW - SLACK, start = HEIGHT", false,
+      check(s"$tag reset at ${c + window - slack}, old start + WINDOW - SLACK, start = HEIGHT: follows from the unchanged not-fresh rule", false,
         p(s, 0, c + window - slack, Bend(capStart = Some(c + window - slack), capUsed = Some(5022 * YOLO))))
+      // The state the old rule allowed: the window started SLACK back, at c - SLACK. At c - SLACK + WINDOW a new start
+      // set SLACK back would be before the old start + WINDOW.
+      val back = s.copy(capStart = c - slack); val hR = c - slack + window
+      check(s"$tag window started SLACK back (${c - slack}) instead: reset at $hR, start set SLACK back (${hR - slack})", false,
+        p(back, 0, hR, Bend(capStart = Some(hR - slack))))
+      check(s"$tag   the same reset, start = HEIGHT ($hR)", true, p(back, 0, hR))
       check(s"$tag reset at ${c + window}, old start + WINDOW, start = HEIGHT", true, p(s, 0, c + window))
       val hB = c + window + slack + 5   // idle for more than WINDOW + SLACK: a start SLACK back is still allowed
       check(s"$tag new window at $hB, start set SLACK back (${hB - slack}), after old start + WINDOW", true, p(s, 0, hB, Bend(capStart = Some(hB - slack))))

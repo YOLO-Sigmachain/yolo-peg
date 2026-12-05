@@ -196,11 +196,13 @@ object PegBuild {
     val p = e.split(":"); need(p.length == 2, s"$what: entry ${i + 1} is not recipientHex:amount")
     val r = hexArg(p(0), what); need(r.length == 32, s"$what: entry ${i + 1}: the recipient is not 32 bytes")
     need(p(1).matches("[0-9]{1,19}"), s"$what: entry ${i + 1}: the amount is not a whole number")
+    need(Try(p(1).toLong).isSuccess, s"$what: entry ${i + 1}: the amount is above ${Long.MaxValue}, the largest a row can hold")
     (key(i.toLong), r ++ long8(p(1).toLong)) }.toVector
   def paidRows(s: String, what: String): Rows = {
     val rows = list(s).zipWithIndex.map { case (e, i) =>
       val p = e.split(":"); need(p.length == 3, s"$what: entry ${i + 1} is not number:recipientHex:amount")
       need(p(0).matches("[0-9]{1,18}") && p(2).matches("[0-9]{1,19}"), s"$what: entry ${i + 1}: number or amount is not a whole number")
+      need(Try(p(2).toLong).isSuccess, s"$what: entry ${i + 1}: the amount is above ${Long.MaxValue}, the largest a row can hold")
       val r = hexArg(p(1), what); need(r.length == 32, s"$what: entry ${i + 1}: the recipient is not 32 bytes")
       val row = r ++ long8(p(2).toLong)
       (paidKey(key(p(0).toLong), row), row) }.toVector
@@ -215,6 +217,10 @@ object PegBuild {
     hs.foreach { h =>
       need(hex(Blake2b256(h.bytes)) == hex(h.id) && Try(hex(h.parsed.id.toArray) == hex(h.id)).getOrElse(false),
         s"header at height ${h.height}: its bytes do not hash to the id on its line")
+      // A relay refuses a header whose bytes are not its own serialisation or whose version is below 2, so no child of
+      // such a header could ever be recorded after it.
+      need(Try(java.util.Arrays.equals(serialized(h), h.bytes) && h.parsed.version >= 2).getOrElse(false),
+        s"header ${hex(h.id)}: its bytes are not its canonical serialisation, or its version is below 2")
       need(h.parsed.height == h.height, s"header ${hex(h.id)}: the height on its line is not the header's")
     }
     hs.groupBy(h => hex(h.id)).foreach { case (id, g) => need(g.map(x => hex(x.bytes)).distinct.size == 1, s"header $id appears with different bytes") }
@@ -285,9 +291,9 @@ object PegBuild {
 
   // The reviewed contracts. Each value is the blake2b256 of the MARKER tree: the file compiled with markerFor(name) in
   // place of every id and key it defines, MAX_PAUSE_BLOCKS as keyed, FLOOR and DEPTH as the file has them. Generated
-  // (pinHashOf) from the reviewed .es files as they stand in this repository. A file whose marker tree hashes to
+  // (pinHashOf) from the .es files as reviewed and fixed on 5 December 2026. A file whose marker tree hashes to
   // anything else is not compiled.
-  val PINNED_SOURCE = "the reviewed .es files as they stand in this repository"
+  val PINNED_SOURCE = "the .es files as reviewed and fixed on 5 December 2026"
   val PINNED: Map[(String, Option[String]), String] = Map(
     ("vault_v0.es", None) -> "90db7e268d62b6c5f645a00a955f2bb00541eaaa3f8a8ec2b7557bbe1dfe7c76",
     ("pool_v0.es", None) -> "78ee267cb693b6aa9a65cec94c7b8851554af571b86ce584f3bbe600d0a03c3b",
@@ -942,6 +948,14 @@ object PegBuild {
     if (!best.exists(e => hex(e._1) == hex(hd.id))) notes :+= "the header is not on the relay's best chain"
     // The other side's box, as it stood in the header's state.
     val srcBox = Try(ErgoBox.sigmaSerializer.fromBytes(srcBytes)).getOrElse(throw BuildError(s"src: not the bytes of a box"))
+    // The box spent must be the pinned Vault or Pool with this deployment's ids, as checkPeers requires for a lock or a
+    // return: RELAY_NFT the relay's NFT, PAUSE_NFT the pause box's, and the partner the proven source box's NFT.
+    val name = if (isVault) "Vault" else "Pool"
+    val file = if (isVault) "vault_v0.es" else "pool_v0.es"; val partnerName = if (isVault) "POOL_NFT" else "VAULT_NFT"
+    val relayId = nftOf(relay, "relay (data input 0)"); val pauseId = nftOf(pause, "pause box (data input 1)"); val partner = nftOf(srcBox, "src")
+    need(pinnedWith(self.ergoTree.bytes, file, None, Seq("RELAY_NFT" -> relayId, partnerName -> partner, "PAUSE_NFT" -> pauseId)),
+      s"$name box: its script is not $file compiled with RELAY_NFT = the relay box's NFT ($relayId), PAUSE_NFT = the pause box's NFT ($pauseId) and $partnerName = the proven $other box's NFT ($partner)")
+    notes :+= s"$name script checked: $file with RELAY_NFT $relayId (relay under $rf), PAUSE_NFT $pauseId (pause of $pc), $partnerName $partner (the proven $other box's)"
     val srcReg = if (isVault) R5 else R4
     need(regHex(srcBox, srcReg) == ser(treeC(srcRows)), s"src: the $other box's R${srcReg.number} does not match the records given for it")
     // A proof that does not show the source box is a refusal, also with expect=refuse: a refuse spec must be refused for
@@ -958,6 +972,11 @@ object PegBuild {
     // The registry key: the record's key and row together. Another row under the same number is another record.
     val pk = paidKey(k, row)
     val already = hasKey(paid, pk)
+    // The contract pays the same number under another row by design; that happens only when the relay has proven two
+    // histories of the other chain. A paid entry holds number n when its key is blake2b256(key(n) ++ its row).
+    if (paid.exists(e => hex(e._1) == hex(paidKey(k, e._2)) && hex(e._2) != hex(row)))
+      notes :+= s"record $n is already paid here under another row: the relay has proven two histories of the $other's chain " +
+        s"(${if (isVault) "Ergo" else "YOLO"}); check for a deep reorganisation or a false state before sending"
     if (already) {
       need(o.expectRefuse, s"record $n is already paid here; pass expect=refuse to build the spec the node must refuse")
       notes :+= s"record $n is already in the paid registry: the spec carries its lookup proof there, and the contract's insert of it fails"

@@ -176,9 +176,22 @@ object BatchHarness {
     check("change inside a period, in the middle of a batch", false,
       submitBatch(ry, start(mp.id, mp.height, NBitsUtils.encodeCompactBits(mp.diff * 99 / 100), mp.diff), bs.filter(h => h.height >= 1924990 && h.height <= 1924995)).r)
     // Decoded difficulties are compared inside a period. None of these Ergo nBits has a second encoding, so the
-    // same-difficulty cases are on Relay E below.
+    // same-difficulty cases with real work are on Relay E below.
     check("parent one mantissa step above (nBits + 1), first of a batch inside a period", false,
       submitBatch(ry, start(mp.id, mp.height, mp.nBits + 1, NBitsUtils.decodeCompactBits(mp.nBits + 1)), bs.filter(h => h.height >= 1924990 && h.height <= 1924995)).r)
+    // The same on Relay Y batch, TEST ONLY: a relay without the proof-of-work check, since no such Ergo header can be
+    // mined here. 1924817 and 1924818 (inside an epoch) are given nBits n0 or alt, two encodings of one difficulty.
+    val yNoPow = compile(withoutCheck(srcY, "h.checkPow"))
+    val p16 = f(1924816); val (n0, alt) = twoEncodings(e1.nBits)
+    val cAlt = rebuilt(e1, setNBits(alt)); val cN0 = rebuilt(e1, setNBits(n0))
+    def child(parent: H, nb: Long): H = rebuilt(f(1924818), b => setNBits(nb)(setParentId(parent.id)(b)))
+    println(f"      TEST ONLY relay without the proof-of-work check; n0 = 0x$n0%08x, alt = 0x$alt%08x, both ${NBitsUtils.decodeCompactBits(n0)}")
+    check("TEST ONLY: header 0 carrying alt, parent recorded under n0 (same difficulty)", true, submitBatch(yNoPow, start(p16.id, p16.height, n0, p16.diff), Seq(cAlt)).r)
+    check("TEST ONLY: header 0 carrying n0, parent recorded under alt", true, submitBatch(yNoPow, start(p16.id, p16.height, alt, p16.diff), Seq(cN0)).r)
+    check("TEST ONLY: header 1 carrying alt after header 0 under n0", true, submitBatch(yNoPow, start(p16.id, p16.height, n0, p16.diff), Seq(cN0, child(cN0, alt))).r)
+    check("TEST ONLY: header 1 carrying n0 after header 0 under alt", true, submitBatch(yNoPow, start(p16.id, p16.height, alt, p16.diff), Seq(cAlt, child(cAlt, n0))).r)
+    check("TEST ONLY control: header 0, parent recorded under n0 + 0x100 (another difficulty)", false, submitBatch(yNoPow, start(p16.id, p16.height, n0 + 0x100, p16.diff), Seq(cN0)).r)
+    check("TEST ONLY control: header 1 under n0 + 0x100 after header 0 under n0", false, submitBatch(yNoPow, start(p16.id, p16.height, n0, p16.diff), Seq(cN0, child(cN0, n0 + 0x100))).r)
 
     println("\n== Relay Y batch: the cumulative work bytes must be the work's toBytes ==")
     check("header 1 of 1: work bytes zero-padded to 65,500 bytes", false, submitBatch(ry, s0, Seq(e1), BB(workBytes = (_, w) => padTo(65500)(w))).r)
