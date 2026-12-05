@@ -2,7 +2,7 @@
 
 Draft contracts for a trustless peg between YOLO and Ergo. YOLO locked in a Vault on YOLO is paid out as wYOLO from a Pool on Ergo, and wYOLO returned to the Pool releases YOLO from the Vault. Each side checks the other through a header relay, a box that records the other chain's block headers and their proof of work. No signer or federation decides a transfer. Two of three keys can pause payouts for a limited time and nothing else; the pause is a box of its own (`pause_v0.es`) that the Vault and the Pool read.
 
-Status: drafts, version 0. The contracts went through the EKB two-pass contract audit on 27 November 2026 and were changed in response; that is one auditor's tool-assisted review, not an independent engagement, and the changed contracts pass the harness (`results/harness.txt`) but have not been run on a chain (see Test results). Every constant that names an NFT or a signer key is a placeholder (zero ids, one repeated key) until deployment.
+Status: drafts, version 0. The contracts went through the EKB two-pass contract audit on 27 November 2026 and were changed in response; that is one auditor's tool-assisted review, not an independent engagement, and the changed contracts pass the harness (`results/harness.txt`) and ran one full round trip between the public YOLO testnet and Ergo mainnet on 5 December 2026 (see Test results). Every constant that names an NFT or a signer key is a placeholder (zero ids, one repeated key) until deployment.
 
 ## Contracts
 
@@ -47,8 +47,8 @@ The contracts do not check any of the following. Each has to be done, and shown 
 
 **Start state**
 
-- The Vault and the Pool start with empty trees in R4 and R5, R6 at 0 and R7 as (the creation height, 0). Any row already in a tree is a claim someone can collect.
-- The Pool holds the whole wYOLO supply. Mint the Pool NFT straight into the Pool box, or start Relay Y after the Pool box exists: the Vault accepts any box that ever held the Pool NFT in a state the relay covers.
+- The Vault and the Pool start with empty trees in R4 and R5, R6 at 0 and R7 as (0, 0). Any row already in a tree is a claim someone can collect.
+- The Pool holds the whole wYOLO supply. Mint the Pool NFT straight into the Pool box, or start Relay Y after the Pool box exists: the Vault accepts any box that ever held the Pool NFT in a state the relay covers. The same holds the other way: mint the Vault NFT straight into the Vault box, or start Relay E after the Vault box exists, because the Pool accepts any box that ever held the Vault NFT in a state its relay covers.
 - Each relay starts with one real header of the other chain and no other row. Publish the header and a way to check the creation box against it.
 - Each pause box starts with R4 at 0, no register above R4, and at least 1 coin. Each Relay E box starts with more than its 5 ERG floor.
 
@@ -68,12 +68,14 @@ Storage rent falls due on a box left unspent for 1,051,200 blocks, one year on Y
 | File | What |
 |---|---|
 | `results/harness.txt` | Every harness case, PASS or FAIL: relays (forks, bad work, difficulty bounds), Vault and Pool (double claims, cap, pause), batch relays, and batch cost and size tables |
-| `results/chain.txt` | Runs on a private YOLO test chain: first run, a full round trip, relay throughput, batch relays. That chain is not public, so its transaction ids cannot be looked up |
+| `results/chain.txt` | Runs on a private YOLO test chain: first run, a full round trip, relay throughput, batch relays. That chain is not public, so its transaction ids cannot be looked up. Last section: a full round trip of the current contracts between the public YOLO testnet and Ergo mainnet on 5 December 2026, whose transaction ids can be looked up on both chains |
 | `results/mainnet.txt` | A full round trip between Ergo mainnet and the YOLO test chain, with a test token in place of wYOLO. The Ergo transaction ids can be checked on any Ergo explorer |
 
 `results/harness.txt` was regenerated on 1 December 2026 from the contracts as they stand: 376 cases, all passing, and the cost and size tables. It covers the separate pause box, the fixed window cap, the burial and reward floors (`MIN_DIFF`), the removed limit on how far below the tip a parent may be, the 5 ERG floor of Relay E, and YOLO's proof-of-work height. Every YOLO header of the test chain used is at table size entry 18 (N 161,503,965), as every YOLO header below height 262,080 will be. A change of N is tested on real headers of a second test chain, mined with an offset of 1,587,197 so that N changes at its block 96, through relays compiled with that offset for the test only: headers on both sides of the change are accepted, and a header checked against the entry next to the right one is refused. Only entries 18, 19 and 20 of the table have been evaluated on real headers; all 72 entries are checked against Ergo's formula by arithmetic.
 
-`results/chain.txt` and `results/mainnet.txt` are runs of the contracts as they were before the audit fixes (pause height inside the Vault and the Pool, a cap that halved each year, a 720-block parent limit). They show that the design works end to end on real chains; they are not a test of the current files, which have not been run on a chain. They also predate the change of YOLO's proof-of-work height: they used height / 4, and the current Relay E files refuse every header of the chain they ran on.
+`results/mainnet.txt` and every section of `results/chain.txt` but the last are runs of the contracts as they were before the audit fixes (pause height inside the Vault and the Pool, a cap that halved each year, a 720-block parent limit). They show that the design works end to end on real chains; they are not a test of the current files. They also predate the change of YOLO's proof-of-work height: they used height / 4, and the current Relay E files refuse every header of the chain they ran on.
+
+The last section of `results/chain.txt` is the run of the current files: 100 transactions mined (36 on the YOLO testnet, 64 on Ergo mainnet) and 7 that must fail refused by a node (a claim and a release before the depth, a second claim and a second release of one record, a claim and a release under the pause, a claim over the window cap). It used a test token in place of wYOLO, a Relay E compiled with a 0.01 ERG floor in place of 5 ERG (a changed tree), and a pause box on Ergo holding 0.01 ERG. It did not include a reorganisation of either chain.
 
 ## Harness
 

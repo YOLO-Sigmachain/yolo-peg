@@ -456,6 +456,52 @@ object PegHarness {
       startCheckRelay(rb(startAt(startH)), relayTree0, relayYNft, startH.copy(bytes = { val x = startH.bytes.clone(); x(140) = (x(140) ^ 1).toByte; x })))
     verdict("Relay Y under a different script", false, startCheckRelay(rb(startAt(startH), otherTree), relayTree0, relayYNft, startH))
 
+    // ---------- the cap pair R7 a new Vault or Pool starts with ----------
+    // R7 starts as (0, 0), as startCheckSingle above demands; (the creation height, 0) is tried beside it. Each start value
+    // is tried on a young chain (box made at 100, so payouts come below WINDOW) and on an old one (box made at 2,000,000),
+    // on each side. The other side's box holds six records of 5,022 (half the cap each) and a seventh of 1 YOLO.
+    println("\n== Start-up: R7 starts as (0, 0) or as (the creation height, 0) ==")
+    val capSrcRows: Rows = (0 until 6).map(i => (key(i.toLong), rec ++ long8(5022 * YOLO))).toVector :+ ((key(6), rec ++ long8(YOLO)))
+    for ((side, name, window) <- Seq((V, "Vault", 2880L), (P, "Pool", 720L)); (age, made) <- Seq(("young", 100L), ("old", 2000000L))) {
+      pauseTree = if (side == V) pauseY else pauseE
+      val src = S(capSrcRows, Vector(), 7, 0, 0, if (side == V) SUPPLY else 40000 * YOLO)   // the other side's box, as proven
+      val base = if (side == V) ergoBase else yoloBase; val tip = if (side == V) 1925000 else 5000
+      def p(s: S, n: Long, h: Long, b: Bend = Bend()): (Result, S) = pay(side, s, src, key(n), base, h.toInt, tip, b)
+      for ((label, start) <- Seq(("(0, 0)", 0L), (s"($made, 0)", made))) {
+        val tag = s"$name, $age chain, R7 $label:"
+        val s0 = S(Vector(), Vector(), 0, start, 0, if (side == V) 40000 * YOLO else SUPPLY + 1)
+        val h1 = made + 50
+        val r1 = p(s0, 0, h1); val ws = r1._2.capStart; val end = ws + window
+        check(s"$tag first payout (5,022) at $h1", true, r1._1, s"(window starts at $ws, the next at $end)")
+        val alt = if (ws == h1) start else h1
+        check(s"$tag   the same payout writing window start $alt instead", false, p(s0, 0, h1, Bend(capStart = Some(alt)))._1)
+        val r2 = p(r1._2, 1, h1 + 1)
+        check(s"$tag   second payout (5,022) at ${h1 + 1}: exactly 10,044", true, r2._1)
+        check(s"$tag   third payout (1 YOLO) at ${h1 + 1}", false, p(r2._2, 6, h1 + 1)._1)
+        check(s"$tag   third payout on the window's last block, ${end - 1}", false, p(r2._2, 6, end - 1)._1)
+        check(s"$tag   third payout at $end, the first block of a new window", true, p(r2._2, 6, end)._1)
+        println(s"      $tag 10,044 out from block $h1; the next payout may come at $end, ${end - h1} blocks after the first")
+      }
+    }
+    // For comparison, the steady state, whatever R7 started as: a new window may start up to SLACK blocks back, so the
+    // caps of three windows can leave within WINDOW - SLACK + 2 blocks.
+    for ((side, name, window, slack) <- Seq((V, "Vault", 2880L, 80L), (P, "Pool", 720L, 20L))) {
+      pauseTree = if (side == V) pauseY else pauseE
+      val src = S(capSrcRows, Vector(), 7, 0, 0, if (side == V) SUPPLY else 40000 * YOLO)
+      val base = if (side == V) ergoBase else yoloBase; val tip = if (side == V) 1925000 else 5000
+      def p(s: S, n: Long, h: Long, b: Bend = Bend()): (Result, S) = pay(side, s, src, key(n), base, h.toInt, tip, b)
+      val c = 2000000L; val first = c + window - 1; val w2 = c + window - slack; val w3 = w2 + window
+      val tag = s"$name, steady state:"
+      var s = S(Vector(), Vector(), 0, c, 0, if (side == V) 40000 * YOLO else SUPPLY + 1)
+      var r = p(s, 0, first); check(s"$tag 5,022 on the last block of a window ($first)", true, r._1); s = r._2
+      r = p(s, 1, first); check(s"$tag   5,022 more on that block: 10,044", true, r._1); s = r._2
+      r = p(s, 2, c + window, Bend(capStart = Some(w2))); check(s"$tag   next block: new window, start set $slack back to $w2", true, r._1); s = r._2.copy(capStart = w2)
+      r = p(s, 3, c + window); check(s"$tag   5,022 more in that window: 10,044", true, r._1); s = r._2
+      r = p(s, 4, w3); check(s"$tag   at $w3, $w2 + WINDOW: a third window", true, r._1); s = r._2
+      r = p(s, 5, w3); check(s"$tag   5,022 more in the third window: 10,044", true, r._1); s = r._2
+      println(s"      $tag 30,132 out between blocks $first and $w3, ${w3 - first + 1} blocks (WINDOW is $window)")
+    }
+
     println(s"\nTOTAL: $pass passed, $fail failed")
     if (fail > 0) sys.exit(1)
   }

@@ -151,3 +151,160 @@ PASS | mined   | Relay E stand-in (YOLO headers): batch of 10 | tx 7ce6844ed5a61
 PASS | mined   | Relay E stand-in (YOLO headers): batch of 50 | tx 79e4cd901cb0ffefbcc8bc5ee82a91f7f6804cd197d0a4d044fcd19975061ea5, 28724 bytes, block 5225 | batch of 50: script accepted in the harness: true (cost 18524); estimated size 28722 bytes; tip 4761
 PASS | mined   | Relay E stand-in (YOLO headers): batch of 150 | tx 6425ce257bf024b10348d7602938696303401de2a2d83c8aaa73e10b5f57a77c, 95249 bytes, block 5227 | batch of 150: script accepted in the harness: true (cost 56061); estimated size 95247 bytes; tip 4911
 PASS | refused | Relay E stand-in (YOLO headers): batch of 160 (batch of 160: script accepted in the harness: true (cost 61049); estimated size 115804 bytes; tip 5071) | node refused the transaction: Transaction ErgoTransaction(id: 3836289d4ec820903e1466bcf8a4c04ae34355ad7e7b3f3ddbf0f7e0f9b174c2, inputs: [{"boxId":"605b57a12fa829d5c71e8e8d8e07c27fd
+
+==============================================================================
+Round trip between the public YOLO testnet and Ergo mainnet, current contracts (5 December 2026)
+==============================================================================
+
+The contracts as they stand after the audit fixes and the change of YOLO's proof-of-work height (commit d1acf33),
+with the separate pause box and the fixed window cap. First run of these files on a chain.
+
+Chains:   YOLO public testnet (block 1 766a3b2b89e7def1ec3718a304685f42f1924c07fdd39cce012b7cf3901df76b),
+          lines marked YOLO; Ergo mainnet, lines marked Ergo. Both sets of transaction ids can be looked up.
+Token:    a test token, yoloTESTv1, in place of wYOLO:
+          c6c1f7aae51a182d75c55944c3f3a615119a248bf336e11fffe5cadb14943ec9
+NFTs:     Vault   f93ab458e40bfd16f4921100a9ddb5a0fb531673ab809a832f3149e62fb13d5a
+          Pool    f90d5f4be5e55ac1b73db04c23250eeffe90b6c80251e724800dbf52726c1ed0
+          Relay E 44f03c2a5bc8b15e2a97b3802afe98dce7543d703da36ac2037570605ab0e3ab
+          Relay Y d90352a40cfd9bdeb9b8f06e66f55cdd87b3608d6760fe13b0400a590d715073
+          pause box on Ergo d691e0b6f7a4a5465071490b2024e673b487bc672de63500b7345530b22a341c
+          pause box on YOLO 779574afd9e677ca3d92acad4030f73148177d73997755456d45327d30f2b43e
+          Each NFT was minted in the transaction that created its box.
+Tools:    harness/live (PegBuild.scala builds, PegSign.scala signs, peg_live.py drives and checks each
+          transaction's fate on the chain by who spent its first input).
+
+Different from the files as they stand:
+  - Relay E was compiled with FLOOR 10000000L (0.01 ERG) in place of 5 ERG. That is a changed tree, for the test only.
+  - The pause box on Ergo started with 0.01 ERG, not 1 ERG. The contract does not check that; its tree is unchanged.
+  - Filled in: the NFT ids and three throwaway pause keys. MIN_DIFF stayed 0, REWARD and LIMIT as in the files.
+
+Depth:
+  - Claim side. The Vault box holding the four locks was proven at YOLO header 6412. Relay E held
+    3841277296640 of work on top of it against the 3738446069760 that DEPTH 720 needs. Testnet difficulty
+    fell after the lock, so that took 770 YOLO headers, not 720. Relay E took 51 updates of up to 50 headers.
+  - Release side. The Pool box holding the three returns was proven at Ergo header 1931565. Relay Y held
+    2139325558947840 of work on top of it, exactly the 2139325558947840 that DEPTH 30 needs (30 Ergo headers
+    at one difficulty). Relay Y took 23 updates of up to 30 headers.
+
+Result:   100 transactions mined (36 YOLO, 64 Ergo). 7 transactions that must fail were given to a node's
+          check route and refused, never sent (3 YOLO, 4 Ergo): a claim and a release before the depth, a second
+          claim and a second release of one record, a claim and a release under the pause, a claim over the
+          window cap. Locked 10045 YOLO in four locks, claimed 10044 test tokens in three claims, returned 10044
+          in three returns, released 10044 YOLO in three releases. The fourth lock (1 YOLO) stays unclaimed: its
+          claim was the one over the cap.
+Cost:     on Ergo 0.36 ERG: 0.04 ERG left in the pause box, the Pool and Relay E, and 0.32 ERG in fees
+          (64 transactions at 0.005 ERG). On the testnet 0.002 YOLO a transaction.
+Largest:  a Relay E update of 50 YOLO headers, 48860 bytes, cost 37418; a Relay Y update of 30 Ergo headers,
+          25398 bytes, cost 25602. A claim is about 5.5 KB at cost about 18300; a release about 5.9 KB at cost
+          about 16170.
+Not covered: a reorganisation of either chain during the run.
+
+Lines are in the order the steps were done.
+
+PASS | mined   | YOLO | split the payer's coins into three boxes to mint from | tx 1ce19b8b6765ed08978b27a0f4033830baca8b0229de7eb700b8d65a3fc86ead, 387 bytes, cost 12903, block 6273
+PASS | mined   | Ergo | split the payer's coins into boxes to mint from | tx 4a6e7f43db3c450de678d7e31b421f9ef4d0af9aa7f53330ab754051cfc8dc77, 434 bytes, cost 14598, block 1931294
+PASS | mined   | Ergo | mint the test token yoloTESTv1, 177,291,451.000000001 units | tx 6e20e04ee62ded00482b0e8deb5aea1920af30c5040f1677216604773902c905, 386 bytes, cost 13904, block 1931297
+PASS | mined   | YOLO | create the pause box (pause_v0.es, MAX_PAUSE_BLOCKS=20160L), minting its NFT | tx 3d17507044d5228156f5059e6875049bf5b0f39860400beb6832bdc38f9d37d4, 567 bytes, cost 12903, block 6294
+PASS | mined   | Ergo | create the pause box (pause_v0.es, MAX_PAUSE_BLOCKS=5040L), minting its NFT | tx 6c6e7bcbf216fe52a33c3376d6487a596e6f594e1c6088173c4bb8b6c3819fe1, 568 bytes, cost 13904, block 1931300
+PASS | mined   | YOLO | create the Vault (vault_v0.es), minting its NFT | tx 8ab02ca56dd93b7f77d439a28ebc3163af36fcb64111904e0bd9fb4fee223865, 1227 bytes, cost 12903, block 6301
+PASS | mined   | Ergo | create the Pool (pool_v0.es) holding the whole test token supply, minting its NFT | tx 51c55f96beabfceb2f15d100e8a1cb4d2f230edacd8af8570c768401d8475838, 1451 bytes, cost 17114, block 1931303
+PASS | mined   | YOLO | create Relay Y (relay_y_batch_v0.es) at Ergo header 1931290, minting its NFT | tx a2411d6260615972714db61aca1c271763bdb7aea50fbad7bd8fccffda7fb782, 1271 bytes, cost 12903, block 6329
+PASS | mined   | Ergo | create Relay E (relay_e_batch_v0.es, test FLOOR 10000000L) at YOLO header 6270, minting its NFT | tx 29b9d67e46bff3969e3ca26c378cbfb95f961db8460a2930491be154759e6745, 2085 bytes, cost 13904, block 1931305
+PASS | mined   | YOLO | LOCK 10 YOLO in the Vault | tx f9a7377dff4f9deac511052a7b87ae6417d6be5fb532fefb067481246b25f7cb, 1373 bytes, cost 15284, block 6401
+PASS | mined   | YOLO | LOCK 5022 YOLO in the Vault (half the window cap) | tx 7ffbfd6578ad480240b974408c4ec1c949543c01ec4ee09131b9ad6d5aa06dc8, 1500 bytes, cost 17687, block 6404
+PASS | mined   | YOLO | LOCK 5012 YOLO in the Vault | tx 895b8de0c99c1db95727fa4cfc019ee42493adaac36f293cdafae08cda9caba4, 1541 bytes, cost 17690, block 6407
+PASS | mined   | YOLO | LOCK 1 YOLO in the Vault | tx 8c5215e61eda48412a331e459a609360e58203e0d4af53459b0f0e5c51f38d04, 1485 bytes, cost 15287, block 6411
+PASS | mined   | Ergo | Relay E update 1 of the leg to the lock: 50 YOLO header(s) | tx 4c6906345de91c92f6ca8f8c7e20ff4c87fc6250224e6a8bbe0eddd2f7fac89e, 27328 bytes, cost 35822, block 1931319
+PASS | mined   | Ergo | Relay E update 2 of the leg to the lock: 50 YOLO header(s) | tx 9379aace8e6a91d53a7eedfc775bc1cbf1879ba7c2ebbec41ec673d27bef2a6d, 33936 bytes, cost 36437, block 1931321
+PASS | mined   | Ergo | Relay E update 3 of the leg to the lock: 47 YOLO header(s) | tx dff1da783c19c045e70dc5b651b99a446191dd0a5ad410a8270e9b2579788073, 34645 bytes, cost 35402, block 1931324
+PASS | refused | Ergo | CLAIM of lock 0 before the lock header has 720 times its work on Relay E | check route of the node refused 7a9aebcf3d1b4b69503e7ec4ba205f3d112dba4e8011cb76eb4679b8aa9be60a, never sent: script returned false at cost 546
+PASS | mined   | Ergo | Relay E update 1 of the leg to the depth: 35 YOLO header(s) | tx c5454e451609e1133897c1f76ea8944b3ec898cb8fb10f82fcb6968be5298ebb, 29218 bytes, cost 30755, block 1931326
+PASS | mined   | Ergo | Relay E update 2 of the leg to the depth: 7 YOLO header(s) | tx 5521f56afe153dab3dfa1bc534550c3d33397bf20f2cb0dc33953c21d75a6c25, 9055 bytes, cost 19651, block 1931329
+PASS | mined   | Ergo | Relay E update 3 of the leg to the depth: 3 YOLO header(s) | tx 7cedec8770bf2179acac3567fc467ac421627476f1009963e9b669d7988d06a1, 5446 bytes, cost 18032, block 1931332
+PASS | mined   | Ergo | Relay E update 4 of the leg to the depth: 7 YOLO header(s) | tx 7d9132f344c4384d3df1c2e9a35294fc3d9c171b6a201ed1bc66ca678212a647, 8645 bytes, cost 19661, block 1931335
+PASS | mined   | Ergo | Relay E update 5 of the leg to the depth: 7 YOLO header(s) | tx 8b14fb6e55bb3aeb4c02fa597bac0d60f425aa53bc4c2d7ec193d36eb0f95e31, 8884 bytes, cost 19645, block 1931339
+PASS | mined   | Ergo | Relay E update 6 of the leg to the depth: 5 YOLO header(s) | tx d2929bb2ef09902980ae0ff54476a217cf1212c1acf4755a8a0edc9eb3b5e918, 6975 bytes, cost 18835, block 1931342
+PASS | mined   | Ergo | Relay E update 7 of the leg to the depth: 6 YOLO header(s) | tx 9317ff1ddbbdf61b130596d63e358d86849d4f80eed7cbf39fc3a259908204a8, 8107 bytes, cost 19244, block 1931345
+PASS | mined   | Ergo | Relay E update 8 of the leg to the depth: 12 YOLO header(s) | tx 176f1fca4800ca2a9fbde8a31d289f6e540551dae6112153a9b09d8dcc52aa2c, 12595 bytes, cost 21641, block 1931348
+PASS | mined   | Ergo | Relay E update 9 of the leg to the depth: 10 YOLO header(s) | tx c165712d1d48235eea27e9887ed1a7d90d4ad1a89d9e541dc7b4762427d6a3b1, 11132 bytes, cost 20846, block 1931350
+PASS | mined   | Ergo | Relay E update 10 of the leg to the depth: 11 YOLO header(s) | tx 0b13bc7c27b9424ac9660b1a2f55e29b928fa21a2d375a13ead685a545cc69f7, 12049 bytes, cost 21247, block 1931352
+PASS | mined   | Ergo | Relay E update 11 of the leg to the depth: 2 YOLO header(s) | tx a3528596a756842d286f6df5322b24e02106bfcfa04829c1618928579d8ed1ee, 4501 bytes, cost 17624, block 1931355
+PASS | mined   | Ergo | Relay E update 12 of the leg to the depth: 7 YOLO header(s) | tx 83841c43587640c03175869863a75a10d724e7c07a138ebae9a2d5ebf13415ac, 9229 bytes, cost 19685, block 1931357
+PASS | mined   | Ergo | Relay E update 13 of the leg to the depth: 11 YOLO header(s) | tx 1a51c4d200bc1dd280388771b6deb11f26e2732cccb0a7f87c0566debe89833a, 12033 bytes, cost 21263, block 1931359
+PASS | mined   | Ergo | Relay E update 14 of the leg to the depth: 17 YOLO header(s) | tx bc689da4566817bf66db21afa7358455ebf469fa4a3723dcf856b9c826e20497, 17263 bytes, cost 23707, block 1931361
+PASS | mined   | Ergo | Relay E update 15 of the leg to the depth: 4 YOLO header(s) | tx 215ff71ad6923ae209e14067fe0361bc6e6930e0923bdd626083c60708e62ee8, 6321 bytes, cost 18444, block 1931364
+PASS | mined   | Ergo | Relay E update 16 of the leg to the depth: 10 YOLO header(s) | tx 5b887d7032b2b65bde4405d400309ba1ad03df403604e2324f8de44c3eebc529, 11498 bytes, cost 20881, block 1931366
+PASS | mined   | Ergo | Relay E update 17 of the leg to the depth: 2 YOLO header(s) | tx 736832f1bab2a61882976fc7d739dd0035aef141fa872da849e616aff46202e5, 4467 bytes, cost 17629, block 1931368
+PASS | mined   | Ergo | Relay E update 18 of the leg to the depth: 9 YOLO header(s) | tx ad852cca8c0377aa4e61f57e684464465b37c6e64013d5dca3eb206fc7bb276d, 10585 bytes, cost 20471, block 1931370
+PASS | mined   | Ergo | Relay E update 19 of the leg to the depth: 5 YOLO header(s) | tx 410e8aed678a4f1ad22822120da6503083a68e46a6dbe394a69dd74255b10097, 7372 bytes, cost 18858, block 1931374
+PASS | mined   | Ergo | Relay E update 20 of the leg to the depth: 9 YOLO header(s) | tx 257828f592a4f4e83da69a23831d07011e7bd772039afc20c65f1f0ba79a3162, 10884 bytes, cost 20509, block 1931377
+PASS | mined   | Ergo | Relay E update 21 of the leg to the depth: 21 YOLO header(s) | tx e73fa253a285d1d1c715b412fb224f1e64ed60833a487b4335106dada7ad98ee, 20663 bytes, cost 25327, block 1931379
+PASS | mined   | Ergo | Relay E update 22 of the leg to the depth: 13 YOLO header(s) | tx 7e04dd72cd3d3f25feb161d138b04ede1a0efff7d10d17a97052eab15752d1f0, 13795 bytes, cost 22087, block 1931382
+PASS | mined   | Ergo | Relay E update 23 of the leg to the depth: 6 YOLO header(s) | tx 4946bbf7c54ed2f7c96be287172092e4626aa9cdb3175ebd5683dbd8e87353d7, 8114 bytes, cost 19259, block 1931385
+PASS | mined   | Ergo | Relay E update 24 of the leg to the depth: 6 YOLO header(s) | tx 361b00f180d74133033ee43e9962ccdc29be6da42b32484e1535156ebfaca98a, 8488 bytes, cost 19271, block 1931388
+PASS | mined   | Ergo | Relay E update 25 of the leg to the depth: 18 YOLO header(s) | tx cb834b373d184bb5d9d7d105f1631cc5d8f6c666705e5b543b09d70460dd840d, 18621 bytes, cost 24158, block 1931391
+PASS | mined   | Ergo | Relay E update 26 of the leg to the depth: 11 YOLO header(s) | tx 6fc02a2e6ce020176ade3f8a97883ebcbc33ae06b1107af05453761fc2fb75a1, 13150 bytes, cost 21310, block 1931394
+PASS | mined   | Ergo | Relay E update 27 of the leg to the depth: 8 YOLO header(s) | tx d7881fcb7e47d5555f0d3b3d1d8802cf96bc7f379c4c8deb3e0e70792fa0bb3c, 9968 bytes, cost 20074, block 1931396
+PASS | mined   | Ergo | Relay E update 28 of the leg to the depth: 8 YOLO header(s) | tx 29c27fdb98c621cadf0ed721ae06f055c751c828efc12daf9ac918c220a04167, 10038 bytes, cost 20076, block 1931399
+PASS | mined   | Ergo | Relay E update 29 of the leg to the depth: 15 YOLO header(s) | tx a9717e4563195fa5b7cb30a4f2db9ecc7ed9cff0759460ac2c52f69d0acb7b5d, 16150 bytes, cost 22920, block 1931401
+PASS | mined   | Ergo | Relay E update 30 of the leg to the depth: 9 YOLO header(s) | tx 25f7d97bb0c93b42ce0c4a71a446e92bf790d6077cbb5f24d2ba5d2d8da6bd87, 10783 bytes, cost 20477, block 1931404
+PASS | mined   | Ergo | Relay E update 31 of the leg to the depth: 9 YOLO header(s) | tx bcb4ece45e0c450cc94c6da8c21e562a946dd35ab84b44ba91f7beb1111b93fb, 11122 bytes, cost 20487, block 1931406
+PASS | mined   | Ergo | Relay E update 32 of the leg to the depth: 1 YOLO header(s) | tx f8849131f8a0050096ab811ccc4be5e7a12759802e7a1998348a4738fbd699c5, 3694 bytes, cost 17253, block 1931409
+PASS | mined   | Ergo | Relay E update 33 of the leg to the depth: 5 YOLO header(s) | tx 21029f54949f19f548949e00e3e0ae2cf7b1d104d96487286cdb6a05bec38f16, 7374 bytes, cost 18856, block 1931413
+PASS | mined   | Ergo | Relay E update 34 of the leg to the depth: 6 YOLO header(s) | tx f9ed8aedd80710a3c71a5dbbc35fca3a0dcd7caf5db10375277a60aed6d49c59, 8800 bytes, cost 19281, block 1931416
+PASS | mined   | Ergo | Relay E update 35 of the leg to the depth: 5 YOLO header(s) | tx c33c8bfc8b2bc7f0dc776139ba0ccb9e43ef2e3aefbd26c26c2d099f4a4407f0, 7441 bytes, cost 18871, block 1931419
+PASS | mined   | Ergo | Relay E update 36 of the leg to the depth: 13 YOLO header(s) | tx 8d062821e854377d567719c6dc6105367414c6cd09344ab813b4f2b82ea67ca0, 14702 bytes, cost 22144, block 1931421
+PASS | mined   | Ergo | Relay E update 37 of the leg to the depth: 19 YOLO header(s) | tx 4338a4aa33d318ba6fea21918b42019f464a1e45c20e0cc53b3964517b915e97, 19875 bytes, cost 24587, block 1931425
+PASS | mined   | Ergo | Relay E update 38 of the leg to the depth: 22 YOLO header(s) | tx 603e3ccf4e90183e037424a21a940e3c55d047374a9f845d53866d2e751460f6, 22979 bytes, cost 25855, block 1931428
+PASS | mined   | Ergo | Relay E update 39 of the leg to the depth: 6 YOLO header(s) | tx 55ddcd213a5363c388687116a4d13adb80be3ca944c160ab9be9b4179a8fd2b7, 8462 bytes, cost 19284, block 1931431
+PASS | mined   | Ergo | Relay E update 40 of the leg to the depth: 4 YOLO header(s) | tx 9ad6665a4595b10037878c972304b59a60677bb190f93131bfde5d02eafe0518, 6839 bytes, cost 18471, block 1931434
+PASS | mined   | Ergo | Relay E update 41 of the leg to the depth: 50 YOLO header(s) | tx 7101e3efec96382a86688527ee63e685845fb3da969f5f4debd5777a72db0893, 45810 bytes, cost 37227, block 1931521
+PASS | mined   | Ergo | Relay E update 42 of the leg to the depth: 50 YOLO header(s) | tx 90db9fdc29359bbd31fd9d7839adb9cc47a18df7a31ff87f49f5c8c5685dc37f, 46015 bytes, cost 37208, block 1931524
+PASS | mined   | Ergo | Relay E update 43 of the leg to the depth: 50 YOLO header(s) | tx b23f7aa0d0c6314d83cd7b3af58cb4504ac743360bfcf87278c0ac13234d4052, 47367 bytes, cost 37267, block 1931528
+PASS | mined   | Ergo | Relay E update 44 of the leg to the depth: 50 YOLO header(s) | tx 1ca29f655cd0c699edc0a580f637fece445ee46f6e6f70ca8807e78a64c40f09, 47561 bytes, cost 37277, block 1931532
+PASS | mined   | Ergo | Relay E update 45 of the leg to the depth: 50 YOLO header(s) | tx ae463e522c861eefd0e755dd144cd61916ed9abf0eeaae8aa199de58bbd53c12, 47548 bytes, cost 37275, block 1931534
+PASS | mined   | Ergo | Relay E update 46 of the leg to the depth: 50 YOLO header(s) | tx 824f3be68e5e20a188318dcf0dae775db3676c77399e30d990f23efd52664964, 47273 bytes, cost 37270, block 1931537
+PASS | mined   | Ergo | Relay E update 47 of the leg to the depth: 50 YOLO header(s) | tx 306e1b11d4fdcc5d74d914bfffe04325651ac6a42a4495adcc799b1bb527a3da, 48456 bytes, cost 37404, block 1931539
+PASS | mined   | Ergo | Relay E update 48 of the leg to the depth: 50 YOLO header(s) | tx 71a7ae957009154218f986109a50101f8d10db9a8d793319c05043d3fd75a292, 48860 bytes, cost 37418, block 1931541
+PASS | mined   | Ergo | CLAIM of lock 0: 10 test tokens out of the Pool | tx 7148c66fe0dfeb074d080c2e53390449f3ef7c4cbb7ad90a553aaff8284a464f, 5505 bytes, cost 18296, block 1931544
+PASS | refused | Ergo | second CLAIM of lock 0 | check route of the node refused 94d9a97686cf11c065389d1314f2c6e12c8bb53badd38ee1ba9bed3945bb88dc, never sent: script failed on the tree insert of a row already there
+PASS | mined   | Ergo | CLAIM of lock 1: 5022 test tokens out of the Pool | tx ceeaf366940a7b802183b0ccee05fa0c69a77897fff3d458a40aca219b6eb1bd, 5578 bytes, cost 18292, block 1931547
+PASS | mined   | Ergo | pause set by two of three keys, to 100 blocks ahead | tx 66baf9a8b9a3a2f015808a07f05beb576549d0ddfe97691c1ba9d0a54bca34dc, 751 bytes, cost 17907, block 1931549
+PASS | refused | Ergo | CLAIM of lock 2 while the pause is set | check route of the node refused 9953ea29cd8d90352665e3cd0d610f0000d53ee98cd27e18f5c50af0111684b4, never sent: script returned false at cost 475
+PASS | mined   | Ergo | pause lifted by two of three keys | tx dd18a8498e4739c1f39c79f6b8a428c29c22fe3ffac9da6b748f8e95f447f26d, 748 bytes, cost 17907, block 1931553
+PASS | mined   | Ergo | CLAIM of lock 2: 5012 test tokens out of the Pool (window now at 10044 of 10044) | tx 9dbc507bd362a7f0a71ad106cac6b095d6a7aae8c1b5541150151345e634d70c, 5585 bytes, cost 18293, block 1931555
+PASS | refused | Ergo | CLAIM of lock 3: 1 test token over the window cap | check route of the node refused 3fa21acac9d16b1ffbfa20a1579a48580dc514ba5fde9e560e71c16a72a6383d, never sent: script returned false at cost 722
+PASS | mined   | Ergo | RETURN 4 test tokens to the Pool | tx 390b138f3c1cfeec68b1ed68171ca9c067bc694c1375540b75b8f739f7ed1ee8, 1614 bytes, cost 20138, block 1931559
+PASS | mined   | Ergo | RETURN 5022 test tokens to the Pool | tx 34a69283da0875898b13041a96fe2de31e1ecfb8e3415d587478f84f1f6057ee, 1649 bytes, cost 20238, block 1931561
+PASS | mined   | Ergo | RETURN 5018 test tokens to the Pool | tx 1263f8ffe1ea02274305da13cbc3de8bc6148f0694bb5a190f62489821b33ba4, 1682 bytes, cost 20141, block 1931564
+PASS | mined   | YOLO | Relay Y update 1 of the leg to the returns: 30 Ergo header(s) | tx ae63ec51aec3b4d73de2bdf9d2b0196b2453c634ea412894758d52ef0f0afbf3, 16123 bytes, cost 24902, block 7379
+PASS | mined   | YOLO | Relay Y update 2 of the leg to the returns: 30 Ergo header(s) | tx 09c9f3b65ed08696c2f243800fd5092c68bc6e1d930d3ffb900c5ce4db2785f1, 19761 bytes, cost 25233, block 7385
+PASS | mined   | YOLO | Relay Y update 3 of the leg to the returns: 30 Ergo header(s) | tx cc82f489271f9f4142ec9db8b0010373e4915c7fa43e3384f6fa215b01c3b358, 22083 bytes, cost 25366, block 7388
+PASS | mined   | YOLO | Relay Y update 4 of the leg to the returns: 30 Ergo header(s) | tx a7e43d78b344ac5cba87be690ce9981ba86e214fd500ac8066e995a57edf962b, 22805 bytes, cost 25453, block 7392
+PASS | mined   | YOLO | Relay Y update 5 of the leg to the returns: 30 Ergo header(s) | tx 4f7ebb3ad03d8c46d40f2a4515b237bfdd5e449d4f11f39ee48770b916b56fc6, 24059 bytes, cost 25461, block 7396
+PASS | mined   | YOLO | Relay Y update 6 of the leg to the returns: 30 Ergo header(s) | tx ef3d4dc528a0e8548c41b44448c9c72290ddd2528d1778531ab25754d98698a5, 24545 bytes, cost 25504, block 7399
+PASS | mined   | YOLO | Relay Y update 7 of the leg to the returns: 30 Ergo header(s) | tx e8c3f0208c3b0272e7d475db6b1674db489f826f177cb6af31c773ab3174f331, 25288 bytes, cost 25570, block 7402
+PASS | mined   | YOLO | Relay Y update 8 of the leg to the returns: 30 Ergo header(s) | tx 376a2d7aaa3e646023f1bc33678384eced0df1db5be378ca92c1b67bb7d40251, 25398 bytes, cost 25602, block 7405
+PASS | mined   | YOLO | Relay Y update 9 of the leg to the returns: 30 Ergo header(s) | tx 127abec343d9e4302d80ad65cdc31d893b737d78a6ac32f3145f6efecb49a905, 25374 bytes, cost 25580, block 7408
+PASS | mined   | YOLO | Relay Y update 10 of the leg to the returns: 10 Ergo header(s) | tx c370cc2bea4e37b2cd8908042b56381fbda7e3fcb4c9602c2aba2b817a0a0012, 10530 bytes, cost 18825, block 7414
+PASS | refused | YOLO | RELEASE of return 0 before the return header has 30 times its work on Relay Y | check route of the node refused 6cd7bf15e0ddfdc3e6181f3091aa6e4ef4b2e21f9e102df47be46b1627ff3b64, never sent: script returned false at cost 526
+PASS | mined   | YOLO | Relay Y update 1 of the leg to the depth: 6 Ergo header(s) | tx 2caffa6584d1ddc11454114752abfd6d8eb995a0e6c7a116c0acc785b60558c5, 7319 bytes, cost 17466, block 7417
+PASS | mined   | YOLO | Relay Y update 2 of the leg to the depth: 2 Ergo header(s) | tx c162713e1c9eb066c7beb693494009f969f1bf6afcf3b46a8d363ee10c4d9579, 3731 bytes, cost 16096, block 7420
+PASS | mined   | YOLO | Relay Y update 3 of the leg to the depth: 1 Ergo header(s) | tx eb49184f8bf2fd984b2e8a5f36456dd7f61070c2e61156a9bb3511b40e745ece, 2885 bytes, cost 15754, block 7441
+PASS | mined   | YOLO | Relay Y update 4 of the leg to the depth: 4 Ergo header(s) | tx 25c601945e87d5aed899f9306bf312c0b79a07dacb6dd932c7d94f5826709933, 5628 bytes, cost 16788, block 7454
+PASS | mined   | YOLO | Relay Y update 5 of the leg to the depth: 1 Ergo header(s) | tx 17dd27ac28a87b58a539f7aa3f231916275925cbd67280a48e02cd48075bdf11, 2885 bytes, cost 15757, block 7457
+PASS | mined   | YOLO | Relay Y update 6 of the leg to the depth: 2 Ergo header(s) | tx 5cae7d5db6211859e8e8aa8010bea102a668833ee1a81dc3d6d647ba0fce753e, 3663 bytes, cost 16099, block 7461
+PASS | mined   | YOLO | Relay Y update 7 of the leg to the depth: 1 Ergo header(s) | tx dffc94dc3f5d01e19044cde7784a8c31c1c3b1503a5ee90671e16af6580d10e7, 2885 bytes, cost 15757, block 7464
+PASS | mined   | YOLO | Relay Y update 8 of the leg to the depth: 1 Ergo header(s) | tx 3c8a660ee4f1c459dcf9564e542c45ed6c2c8267e222c971a1a91cefd0d41b2c, 2815 bytes, cost 15755, block 7469
+PASS | mined   | YOLO | Relay Y update 9 of the leg to the depth: 2 Ergo header(s) | tx 06aa7ac66fe2d63fd8ed574eaffef5fc7fe4d3cdc0831acaecedeb0f28d7b1c9, 3697 bytes, cost 16099, block 7481
+PASS | mined   | YOLO | Relay Y update 10 of the leg to the depth: 1 Ergo header(s) | tx b72c43e3c5777f28c15c4cf845bac4c1fb0ddc8cdae5a3b172835a5c5920cfba, 2885 bytes, cost 15757, block 7485
+PASS | mined   | YOLO | Relay Y update 11 of the leg to the depth: 2 Ergo header(s) | tx c9e10e5c4a1a75dac3f687f5f261cc140fe696691e2a0d9c61a52a6af4a75623, 3765 bytes, cost 16101, block 7494
+PASS | mined   | YOLO | Relay Y update 12 of the leg to the depth: 1 Ergo header(s) | tx 4f58bbcad527b4bf218ab097a42e658e2a05cb736238560936d5f048dcdab612, 2815 bytes, cost 15755, block 7508
+PASS | mined   | YOLO | Relay Y update 13 of the leg to the depth: 1 Ergo header(s) | tx 690b60f1c8cb9fa6c3722f3f52199c2f956a0d8355c4a993934a2acfdc0a50af, 2815 bytes, cost 15755, block 7511
+PASS | mined   | YOLO | RELEASE of return 0: 4 YOLO out of the Vault | tx 95365b6e9dd0be9bb7e853816e44ff1df1e38a8ec12107e832fa02d8f3a15f13, 5883 bytes, cost 16170, block 7564
+PASS | refused | YOLO | second RELEASE of return 0 | check route of the node refused dffbac4a28cabd742e0340220a94c52eb76fdc8b2c234813e4c947d55bf3e5e9, never sent: script failed on the tree insert of a row already there
+PASS | mined   | YOLO | pause set by two of three keys, to 400 blocks ahead | tx 65903fdf8911f3d99b1c0e5dabdaf1c644cea7b3423c105c574a308003e00fa2, 748 bytes, cost 16499, block 7567
+PASS | refused | YOLO | RELEASE of return 1 while the pause is set | check route of the node refused 93653b9637235bbd8192382b07a99cfc6fc7efd59f4fba307767b71e893df9ae, never sent: script returned false at cost 447
+PASS | mined   | YOLO | pause lifted by two of three keys | tx 941589e17149bcf921e7944f8398ea2907d98755ab510e87d299c1a67726f0ae, 747 bytes, cost 16499, block 7571
+PASS | mined   | YOLO | RELEASE of return 1: 5022 YOLO out of the Vault | tx c238d27d814b73c1bc1ae80412af10d57b5123ffb36cb29362850251013cb82d, 5922 bytes, cost 16164, block 7574
+PASS | mined   | YOLO | RELEASE of return 2: 5018 YOLO out of the Vault (window now at 10044 of 10044) | tx d9741c4098046f6b3727fc47a7db14e1da0542d0aa1c7115df64b4dc93866abf, 5962 bytes, cost 16167, block 7578

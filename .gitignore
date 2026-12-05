@@ -9,3 +9,4 @@ spec.json
 
 # Audit reports (local only)
 audits/
+__pycache__/
