@@ -23,8 +23,9 @@
   //                  being its RELAY_NFT; this script does not check which tokens.
   //   R4 AvlTree     the best chain: the tip's chain tree, header id -> height (8 bytes),
   //                  for every header the box holds on the tip's line of ancestors.
-  //   R5 AvlTree     all headers: header id -> height (8) ++ nBits (8) ++ that header's
-  //                  chain-tree digest (33) ++ its cumulative work (the remaining bytes).
+  //   R5 AvlTree     all headers: header id -> height (8) ++ nBits (8, as the header
+  //                  carries it) ++ that header's chain-tree digest (33) ++ its cumulative
+  //                  work (the remaining bytes: its BigInt.toBytes, at most 32 bytes).
   //   R6 Int         the tip's height.
   //   R7 Coll[Byte]  the tip's header id.
   //   R8 BigInt      the tip's cumulative work.
@@ -43,15 +44,16 @@
   //                5 N proofs: proof i inserts header i into the chain tree as it stood
   //                  after header i - 1 (for header 0, the parent's tree),
   //                6 one proof inserting all N rows into R5,
-  //                7 N cumulative works, as bytes,
+  //                7 N cumulative works, each as BigInt.toBytes,
   //                8 N chain-tree digests: digest i is the tree after header i.
   //   Checked here: N is at least 1 and variables 5, 7 and 8 hold N entries each; header
   //   0's parent is in R5, however far below the tip it is; the given parent tree has
   //   the parent's digest and R4's flags, key length and value length; every header
-  //   hashes to its id, passes YOLO's proof of work, is the child of the header before
-  //   it at one height above, keeps the difficulty bound, and has the work and digest
-  //   given for it; R5 gains exactly the N rows; R4 and R6 to R8 move to the last
-  //   header if its work beats R8, and are unchanged otherwise; same script and
+  //   hashes to its id, passes YOLO's proof of work, is given as its own serialisation
+  //   with version at least 2, is the child of the header before it at one height
+  //   above, keeps the difficulty bound, and has the work (exactly the work's toBytes)
+  //   and digest given for it; R5 gains exactly the N rows; R4 and R6 to R8 move to
+  //   the last header if its work beats R8, and are unchanged otherwise; same script and
   //   tokens, value no lower than this box's less any reward, creation height no more
   //   than FRESH blocks below HEIGHT.
   //
@@ -142,11 +144,13 @@
     val prevTree = if (i == 0) parentChain else parentChain.updateDigest(digests(i - 1))
     val diff     = Global.decodeNbits(h.nBits)
     val prevDiff = Global.decodeNbits(prevNb)
-    // Inside a difficulty period nBits may not change. On the header after a period
+    // Inside a difficulty period the difficulty may not change, compared decoded as the
+    // node does: several nBits encode the same difficulty and the node accepts any of
+    // them. On the header after a period
     // boundary (the one before it at a multiple of EPOCH) difficulty may rise at most
     // 1.5x and fall at most to half, the half rounded as nBits would carry it. The
     // exact retarget is not recomputed; this is only a bound.
-    val diffOk   = if (prevH % EPOCH != 0L) h.nBits == prevNb
+    val diffOk   = if (prevH % EPOCH != 0L) diff == prevDiff
                    else diff * 2 <= prevDiff * 3 && diff >= Global.decodeNbits(Global.encodeNbits(prevDiff / 2))
     val inserted = prevTree.insert(Coll((ids(i), longToByteArray(h.height.toLong))), chainProofs(i)).get
     // YOLO's proof of work is Autolykos2 with the proof-of-work height ph as its height
@@ -158,11 +162,15 @@
     val nStep    = if (ph < 614400) 0 else ((if (ph < 4198400) ph else 4198400) - 614400) / 51200 + 1
     val hit      = Global.powHit(32, blake2b256(hb.slice(0, hb.size - 41)), hb.slice(hb.size - 8, hb.size), longToByteArray(ph.toLong).slice(4, 8), N_TABLE(nStep))
     // The parsed header's id must be the hash of the bytes given, and its hit within
-    // the target.
+    // the target. The bytes must be what the header serialises back to and its version
+    // at least 2: only then are the slices above the message and nonce the node checks.
+    // The cumulative work must be exactly its toBytes: the bytes are stored in the row,
+    // and padding could make the row too long to prove, so no child could be added.
     h.id == ids(i) && hit < q / diff.toUnsigned &&
+      Global.serialize(h) == hb && h.version >= 2.toByte &&      // canonical bytes, version
       h.parentId == prevId && h.height.toLong == prevH + 1L &&  // links to the header before it
       diffOk &&                                                  // difficulty bound
-      byteArrayToBigInt(works(i)) == prevWork + diff &&          // cumulative work
+      works(i) == (prevWork + diff).toBytes &&                   // cumulative work
       inserted.digest == digests(i)                              // chain tree after this header
   })
 

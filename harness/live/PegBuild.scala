@@ -287,11 +287,11 @@ object PegBuild {
     ("pool_v0.es", None) -> "927bad74f14cc5e54921c4f08227ed887829413926d12ac6d42001d6553fa1ef",
     ("pause_v0.es", Some("20160L")) -> "d5ce9270845f6afd5a07aa61468e1bb83a8562d895e56298d9e6a356944dac13",
     ("pause_v0.es", Some("5040L")) -> "013c5501f0100519ef06ab6d610c37e40aa8014af74cf921fb40d44144e0368e",
-    ("relay_y_v0.es", None) -> "c260d360b7a6f81da9c96112c55787343accde44134503628d55d510c3c01230",
-    ("relay_y_batch_v0.es", None) -> "9b1ef11e8a149a9f1bac4a4f95a4abfa8be2bccfbf555e1ba562e7fc1000f099",
-    ("relay_e_v0.es", None) -> "bc918b406aaa6187ccaf95949ae58808b67349cdd180b656f66cdd935beec4e2",
-    ("relay_e_batch_v0.es", None) -> "df5d34d053b955c4bfd43809e70c913fe9ea0568d87889b221bd489dd723f791",
-    ("relay_e_mainnet_v0.es", None) -> "6ac2f063807410166e9208669c00a83379650ea907c9b80105bd9002292271b2",
+    ("relay_y_v0.es", None) -> "3cc447f522fa747097af000ec4e60881bf69fe7c12b1db256aa832a77abbefdb",
+    ("relay_y_batch_v0.es", None) -> "ec3a39bd340433bbc92b1fb7da6cfb18c616cef40d8b28c8b7aa3e6a99a7fa9e",
+    ("relay_e_v0.es", None) -> "93650b0df6df2e9199d042fbb27798624afb0aabbf6a49559ec207cdd4b53fc2",
+    ("relay_e_batch_v0.es", None) -> "fcdd7a70bfc9c74bd5ddfc071865d4e2bb3fb5e7ffdee7b2e95473684b88d6c3",
+    ("relay_e_mainnet_v0.es", None) -> "f9462d5781061fa7c3c366ed7d4bf646ee23509717d239717b42aec33f3b0f69",
     ("relay_read_v0.es", None) -> "95f47a8b391078a4cf79042c0c305156b6a4e170334745986611dcfe1964c5cb")
 
   // The one line that defines each name, split as (before the value)(the value)(after it).

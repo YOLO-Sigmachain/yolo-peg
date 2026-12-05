@@ -26,9 +26,10 @@
   //                  being its RELAY_NFT; this script does not check it.
   //   R4 AvlTree     the best chain: the tip header's chain tree. vault_v0.es looks a
   //                  header id up here to show it is on the best chain.
-  //   R5 AvlTree     every accepted header: header id -> height (8) ++ nBits (8) ++
-  //                  that header's chain-tree digest (33) ++ cumulative work (the rest,
-  //                  read as a BigInt). vault_v0.es reads bytes 49 onward as the work.
+  //   R5 AvlTree     every accepted header: header id -> height (8) ++ nBits (8, as the
+  //                  header carries it) ++ that header's chain-tree digest (33) ++
+  //                  cumulative work (the rest: its BigInt.toBytes, at most 32 bytes).
+  //                  vault_v0.es reads bytes 49 onward as the work.
   //   R6 Int         the tip's height.
   //   R7 Coll[Byte]  the tip's header id.
   //   R8 BigInt      the tip's cumulative work, the sum of difficulties along its
@@ -45,17 +46,19 @@
   //                5 Coll[Coll[Byte]] N proofs, each inserting header i into the
   //                  chain tree as it stood after header i - 1 (the parent's, for 0),
   //                6 one proof inserting all N rows into R5,
-  //                7 Coll[Coll[Byte]] the N cumulative works, as bytes,
+  //                7 Coll[Coll[Byte]] the N cumulative works, each as BigInt.toBytes,
   //                8 Coll[Coll[Byte]] the N chain-tree digests, header i's after
   //                  its insert. Variable 2 is not used.
   //   Checked here: N is at least 1 and variables 5, 7 and 8 each hold N entries;
   //   header 0's parent is in R5, however far below the tip it is, and
   //   variable 4 has that parent's recorded digest and R4's settings; each header
-  //   hashes to its id, passes Ergo's proof-of-work check, has the one before it as
-  //   parent and is one higher, keeps its difficulty in bounds, and has its given work
-  //   and digest right; R5 gains exactly the N rows; R4 and R6 to R8 move to the last
-  //   header if its work beats R8, else stay as they are; same script and tokens,
-  //   value down by at most the reward, creation height within FRESH blocks of now.
+  //   hashes to its id, passes Ergo's proof-of-work check, is given as its own
+  //   serialisation with version at least 2, has the one before it as parent and is
+  //   one higher, keeps its difficulty in bounds, and has its given work (exactly the
+  //   work's toBytes) and digest right; R5 gains exactly the N rows; R4 and R6 to R8
+  //   move to the last header if its work beats R8, else stay as they are; same script
+  //   and tokens, value down by at most the reward, creation height within FRESH blocks
+  //   of now.
   //
   // Nuance: a batch that does not beat the tip is still recorded in R5, so a competing
   // branch can be built up over several transactions until it overtakes. The old
@@ -122,20 +125,26 @@
     val prevTree = if (i == 0) parentChain else parentChain.updateDigest(digests(i - 1))
     val diff     = Global.decodeNbits(h.nBits)
     val prevDiff = Global.decodeNbits(prevNb)
-    // Inside an epoch the difficulty may not change. When the previous height is a
-    // multiple of EPOCH it may rise to at most 1.5x and fall to no less than half (as
-    // rounded through nBits); the exact retarget is not recomputed.
-    val diffOk   = if (prevH % EPOCH != 0L) h.nBits == prevNb
+    // Inside an epoch the difficulty may not change, compared decoded as the node does:
+    // several nBits encode the same difficulty and the node accepts any of them. When the
+    // previous height is a multiple of EPOCH it may rise to at most 1.5x and fall to no
+    // less than half (as rounded through nBits); the exact retarget is not recomputed.
+    val diffOk   = if (prevH % EPOCH != 0L) diff == prevDiff
                    else diff * 2 <= prevDiff * 3 && diff >= Global.decodeNbits(Global.encodeNbits(prevDiff / 2))
     val inserted = prevTree.insert(Coll((ids(i), longToByteArray(h.height.toLong))), chainProofs(i)).get
-    // In order: the header hashes to its id and passes Ergo's proof-of-work check; it
-    // links to the one before it and is one higher; its difficulty is in bounds; its
-    // given cumulative work is the previous one plus its own difficulty; and its given
-    // digest is the chain tree after inserting it.
+    // In order: the header hashes to its id and passes Ergo's proof-of-work check; its
+    // bytes are what it serialises back to and its version is at least 2 (for versions
+    // 2 to 4 the parser skips a size byte the proof of work does not cover, so the same
+    // work could otherwise be recorded under a second id); it links to the one before it
+    // and is one higher; its difficulty is in bounds; its given cumulative work is
+    // exactly the toBytes of the previous one plus its own difficulty (the bytes are
+    // stored in the row, and padding could make the row too long to prove); and its
+    // given digest is the chain tree after inserting it.
     h.id == ids(i) && h.checkPow &&
+      Global.serialize(h) == hbs(i) && h.version >= 2.toByte &&
       h.parentId == prevId && h.height.toLong == prevH + 1L &&
       diffOk &&
-      byteArrayToBigInt(works(i)) == prevWork + diff &&
+      works(i) == (prevWork + diff).toBytes &&
       inserted.digest == digests(i)
   })
 

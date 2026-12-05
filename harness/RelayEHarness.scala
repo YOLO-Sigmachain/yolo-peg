@@ -60,6 +60,48 @@ object RelayEHarness {
     check("  until it is topped up to the floor in the same transaction", true, submit(relayM, s0, h1, Bend(selfValue = FLOOR - 1, outValueDelta = 1L))._1)
     check("bad work: nonce changed by one bit", false, submit(relayM, s0, rebuilt(h1, bs => { bs(bs.length - 1) = (bs(bs.length - 1) ^ 1).toByte; bs }))._1)
 
+    // ---------- the three header rules: work bytes, decoded difficulty, canonical header bytes ----------
+    // Headers below are made from the real 122 to 130 of this file and mined again (RelayHarness.mineYolo, starting at
+    // a nonce found once, so no search runs here).
+    require(first == 122 && y(122).nBits == 0x02138800L && y(129).nBits == 0x021d4c00L, "expects yolo-headers-boundary.txt")
+    val h2 = y(first + 2)
+    val a123 = remined(h1, 0x02138801L, y(122).id, NONCE_123_ALT)
+    val a124 = remined(h2, 0x02138800L, a123.id, NONCE_124_ON_ALT)
+    val a129 = remined(y(129), 0x021d4c01L, y(128).id, NONCE_129_ALT)
+    val a130 = remined(y(130), 0x021d4c00L, a129.id, NONCE_130_ON_ALT)
+    val v1 = version1Yolo(h1, NONCE_123_V1)
+    val sz1 = sizeByteOneYolo(h1, NONCE_123_SIZE1)
+    for ((name, rel, bend) <- Seq(("relay_e_v0", relayE, Bend()), ("relay_e_mainnet_v0", relayM, Bend(selfValue = FLOOR)))) {
+      val src = Source.fromFile(dir + "/" + name + ".es").mkString
+      println(s"\n== $name: the cumulative work bytes must be the work's toBytes ==")
+      check("work bytes zero-padded to 65,500 bytes", false, submit(rel, s0, h1, bend.copy(workBytes = padTo(65500)))._1)
+      check("work bytes with one extra leading 0x00", false, submit(rel, s0, h1, bend.copy(workBytes = zerosBefore(1)))._1)
+      val c1 = submit(rel, s0, h1, bend)
+      check("work bytes exactly the work's toBytes", true, c1._1)
+      check("  after that row, its child (124) is accepted", true, submit(rel, c1._2, h2, bend)._1)
+
+      println(s"\n== $name: inside a period the decoded difficulty is compared, not nBits ==")
+      check("parent 122 recorded under 0x02138801 (also 5000), the real 123 (0x02138800)", true,
+        submit(rel, start(y(122).id, 122, 0x02138801L, y(122).diff), h1, bend)._1)
+      check("parent 122 recorded at 5001 (another difficulty), the real 123 refused", false,
+        submit(rel, start(y(122).id, 122, NBitsUtils.encodeCompactBits(BigInt(5001)), y(122).diff), h1, bend)._1)
+      val m123 = submit(rel, s0, a123, bend)
+      check("mined 123' with nBits 0x02138801 (5000) on the real 122, mid-period", true, m123._1)
+      check("  then its child 124' with the canonical 0x02138800", true, submit(rel, m123._2, a124, bend)._1)
+      val m129 = submit(rel, startAt(y(128)), a129, bend)
+      check("after the boundary: mined 129' with 0x021d4c01 (7500) on the real 128", true, m129._1)
+      check("  then its child 130' with the canonical 0x021d4c00", true, submit(rel, m129._2, a130, bend)._1)
+
+      println(s"\n== $name: the header bytes must be its own serialisation, version 2 or more ==")
+      check("real header 123: its own serialisation, version 4", true, submit(rel, s0, h1, bend)._1)
+      check("version 1 header 123, mined so the relay's slices find valid work", false, submit(rel, s0, v1, bend)._1)
+      check("  same header, TEST ONLY relay without the version check", true, submit(compile(withoutCheck(src, "hdr.version >= 2.toByte")), s0, v1, bend)._1)
+      check("size byte set to 1, mined again over the raw bytes", false, submit(rel, s0, sz1, bend)._1)
+      check("  same header, TEST ONLY relay without the serialisation check", true, submit(compile(withoutCheck(src, "Global.serialize(hdr) == hb")), s0, sz1, bend)._1)
+    }
+    println(s"      version 1 header: version ${v1.parsed.version}, serialises back to itself ${java.util.Arrays.equals(serialized(v1), v1.bytes)}; " +
+      s"size byte 1 header: serialises back to itself ${java.util.Arrays.equals(serialized(sz1), sz1.bytes)}")
+
     println("\n== The two relays do not accept each other's chain ==")
     val e0 = ergo.find(_.height == 1924816).get; val e1 = ergo.find(h => h.height == 1924817).get
     check("Relay E given a real Ergo header (valid under Ergo's rule only)", false, submit(relayE, startAt(e0), e1)._1)

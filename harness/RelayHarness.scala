@@ -53,6 +53,10 @@ object RelayHarness {
   def withStepShift(src: String, d: Int): String = {
     require(occursOnce(src, "N_TABLE(nStep)") && (d == 1 || d == -1)); src.replace("N_TABLE(nStep)", if (d == 1) "N_TABLE(nStep + 1)" else "N_TABLE(nStep - 1)")
   }
+  // TEST ONLY: a relay source with one check replaced by true, to show that check is the one that refuses a header.
+  def withoutCheck(src: String, check: String): String = {
+    require(occursOnce(src, check), s"'$check' not found exactly once"); src.replace(check, "true")
+  }
 
   def hex(b: Array[Byte]): String = b.map("%02x".format(_)).mkString
   def unhex(s: String): Array[Byte] = s.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
@@ -92,6 +96,57 @@ object RelayHarness {
   }.toVector
   // Same header with other bytes swapped in; the id is the hash of the new bytes.
   def rebuilt(h: H, f: Array[Byte] => Array[Byte]): H = { val b = f(h.bytes.clone()); H(h.height, Blake2b256(b), b, "edited") }
+
+  // ---------- headers made for the canonical-bytes and difficulty cases ----------
+  // Offsets in a header's bytes: the timestamp (VLQ) starts at 130, after the version, the parent id and three roots;
+  // then the extension root (32), nBits (4), the height (VLQ), the votes (3) and, from version 2, the size byte that
+  // the parser reads and, for versions 2 to 4, ignores. The miner's key (33) and the nonce (8) end a version 2 header.
+  def vlqEnd(b: Array[Byte], o0: Int): Int = { var o = o0; while ((b(o) & 0x80) != 0) o += 1; o + 1 }
+  def nBitsAt(b: Array[Byte]): Int = vlqEnd(b, 130) + 32
+  def sizeByteAt(b: Array[Byte]): Int = vlqEnd(b, nBitsAt(b) + 4) + 3
+  def padTo(n: Int): Array[Byte] => Array[Byte] = b => Array.fill[Byte](math.max(0, n - b.length))(0.toByte) ++ b
+  def zerosBefore(n: Int): Array[Byte] => Array[Byte] = b => Array.fill[Byte](n)(0.toByte) ++ b
+  def serialized(h: H): Array[Byte] = G.serialize(h.parsed)(sigma.HeaderRType).toArray
+  val Q = BigInt("115792089237316195423570985008687907852837564279074904382605163141518161494337")
+  // YOLO's rule, as the Relay E files compute it: the Autolykos2 hit of the bytes without their last 41, with the last 8
+  // as the nonce, at the proof-of-work height, below q / difficulty. Searches the last 8 bytes from nonce `from` for at
+  // most `tries` nonces. The nonces given below were found once by searching from 0, so each search ends at once.
+  def mineYolo(b0: Array[Byte], height: Int, nBits: Long, from: Long, tries: Int = 64): Array[Byte] = {
+    val b = b0.clone(); val msg = Blake2b256(b.slice(0, b.length - 41)); val ph = powHeight(height)
+    val hb = java.nio.ByteBuffer.allocate(4).putInt(ph).array(); val n = calcN(ph)
+    val target = Q / NBitsUtils.decodeCompactBits(nBits)
+    (from until from + tries).find(k => sigma.pow.Autolykos2PowValidation.hitForVersion2ForMessageWithChecks(32, msg, long8(k), hb, n) < target) match {
+      case Some(k) => System.arraycopy(long8(k), 0, b, b.length - 8, 8); b
+      case None => throw new RuntimeException(s"no nonce from $from within $tries tries")
+    }
+  }
+  def minedHeader(height: Int, b: Array[Byte], tag: String): H = H(height, Blake2b256(b), b, tag)
+  // A YOLO header with another nBits and parent, every other field kept, mined again.
+  def remined(h: H, nBits: Long, parent: Array[Byte], from: Long): H = {
+    val b = h.bytes.clone(); val o = nBitsAt(b)
+    System.arraycopy(parent, 0, b, 1, 32)
+    b(o) = (nBits >> 24).toByte; b(o + 1) = (nBits >> 16).toByte; b(o + 2) = (nBits >> 8).toByte; b(o + 3) = nBits.toByte
+    minedHeader(h.height, mineYolo(b, h.height, nBits, from), "remined")
+  }
+  // A YOLO header with its size byte set to 1, mined again: the YOLO rule as the relay computes it covers the raw bytes.
+  def sizeByteOneYolo(h: H, from: Long): H = { val b = h.bytes.clone(); b(sizeByteAt(b)) = 1; minedHeader(h.height, mineYolo(b, h.height, h.nBits, from), "size byte 1") }
+  // A version 1 header made from a version 2+ one: no size byte, and the version 1 solution (key, w, an 8-byte n, then
+  // d as a length byte and 32 bytes). Its last 8 bytes, inside d, are where the relay's slices read a nonce, so it is
+  // mined there. d starts 0x11, so its bytes are the canonical ones and the header serialises back to itself.
+  def version1Yolo(h: H, from: Long): H = {
+    val src = h.bytes; val pk = src.slice(src.length - 41, src.length - 8)
+    val w = unhex("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+    val b = Array[Byte](1) ++ src.slice(1, sizeByteAt(src)) ++ pk ++ w ++ new Array[Byte](8) ++ Array[Byte](32) ++ Array.fill[Byte](32)(0x11.toByte)
+    minedHeader(h.height, mineYolo(b, h.height, h.nBits, from), "version 1")
+  }
+  // Nonces for the headers above, made from yolo-headers-boundary.txt (heights 122 to 133; nBits 0x02138800 up to 128,
+  // 0x021d4c00 from 129). Size 2, so the low byte of nBits is ignored: 0x02138801 decodes to 5000 like 0x02138800.
+  val NONCE_123_ALT = 5822L     // 123 with nBits 0x02138801, on the real 122
+  val NONCE_124_ON_ALT = 534L   // 124 with 0x02138800, on 123 above
+  val NONCE_129_ALT = 15801L    // 129 with 0x021d4c01 (7500), on the real 128, after the boundary
+  val NONCE_130_ON_ALT = 2995L  // 130 with 0x021d4c00, on 129 above
+  val NONCE_123_V1 = 7752L      // 123 as a version 1 header
+  val NONCE_123_SIZE1 = 3151L   // 123 with its size byte set to 1
 
   // ---------- the relay's state, kept off chain the way a relayer would ----------
   case class Rec(id: Array[Byte], height: Long, nBits: Long, chain: Vector[(Array[Byte], Array[Byte])], cumWork: BigInt) {
@@ -147,7 +202,8 @@ object RelayHarness {
                   outTokens: Boolean = true, outValueDelta: Long = 0L,
                   cumWork: BigInt => BigInt = w => w,
                   parentChain: Array[Byte] => Array[Byte] = d => d,
-                  selfValue: Long = 1000000000L, outHeight: Int = 1000)
+                  selfValue: Long = 1000000000L, outHeight: Int = 1000,
+                  workBytes: Array[Byte] => Array[Byte] = b => b)   // the work bytes sent and stored, from the claimed work's toByteArray
 
   // Submit one header. Returns the interpreter's verdict and the state an honest relayer would hold afterwards.
   def submit(relayTree: ErgoTree, st: State, h: H, bend: Bend = Bend()): (Result, State) = {
@@ -168,7 +224,8 @@ object RelayHarness {
         val chainP = prover(parent.chain)
         val chainInsert = insertProof(chainP, h.id, long8(h.height)).getOrElse(Array[Byte]())
         val claimedWork = bend.cumWork(cumWork)
-        val row = long8(h.height) ++ long8(h.nBits) ++ rec.chainDigest ++ claimedWork.toByteArray
+        val workBytes = bend.workBytes(claimedWork.toByteArray)
+        val row = long8(h.height) ++ long8(h.nBits) ++ rec.chainDigest ++ workBytes
         val allInsert = insertProof(all, h.id, row).getOrElse(Array[Byte]())
         val moved = cumWork > st.tipWork
         val honest = State(st.recs + (idHex -> rec), if (st.recs.contains(idHex)) st.order else st.order :+ idHex,
@@ -177,12 +234,12 @@ object RelayHarness {
         val claimed = bend.output(st, honest)
         // R5 on the output must be the tree after the insert as actually proven (it carries the claimed work bytes)
         val outRegs = claimed.registers + (R5 -> AvlTreeConstant(tree(
-          if (claimedWork == cumWork) claimed.allDigest else all.digest)))
+          if (claimedWork == cumWork && java.util.Arrays.equals(workBytes, cumWork.toByteArray)) claimed.allDigest else all.digest)))
         val out = new ErgoBoxCandidate(self.value + bend.outValueDelta, bend.outTree(relayTree), bend.outHeight,
           if (bend.outTokens) tokens(relayNft) else tokens(), outRegs)
         val vars = Map[Byte, EvaluatedValue[_ <: SType]](1.toByte -> ByteArrayConstant(h.bytes), 3.toByte -> ByteArrayConstant(parentLookup),
           4.toByte -> AvlTreeConstant(tree(bend.parentChain(parent.chainDigest))), 5.toByte -> ByteArrayConstant(chainInsert),
-          6.toByte -> ByteArrayConstant(allInsert), 7.toByte -> ByteArrayConstant(claimedWork.toByteArray))
+          6.toByte -> ByteArrayConstant(allInsert), 7.toByte -> ByteArrayConstant(workBytes))
         (evaluate(relayTree, self, out, vars), honest)
     }
   }
@@ -296,6 +353,29 @@ object RelayHarness {
     val dnBad = NBitsUtils.decodeCompactBits(NBitsUtils.encodeCompactBits(edge.diff * 2 + edge.diff / 500))
     check(f"at the boundary, down to ${edge.diff.toDouble / dnOk.toDouble}%.4fx", true, submit(relayTree, parentWith(dnOk), edge)._1)
     check(f"at the boundary, down to ${edge.diff.toDouble / dnBad.toDouble}%.4fx", false, submit(relayTree, parentWith(dnBad), edge)._1)
+    // The decoded difficulties are compared inside an epoch. None of the real Ergo nBits here has a second encoding
+    // (the low byte of each mantissa is not 0), so the same-difficulty cases are on Relay E, with YOLO headers.
+    check("inside an epoch, parent recorded one mantissa step above (nBits + 1)", false,
+      submit(relayTree, start(par.id, par.height, par.nBits + 1, NBitsUtils.decodeCompactBits(par.nBits + 1)), c)._1)
+
+    println("\n== Relay Y: the cumulative work bytes must be the work's toBytes ==")
+    val w17 = (f(1924816).diff + f(1924817).diff).toByteArray
+    check(s"work bytes zero-padded to 65,500 bytes (canonical: ${w17.length})", false, submit(relayTree, s0, f(1924817), Bend(workBytes = padTo(65500)))._1)
+    check("work bytes with one extra leading 0x00", false, submit(relayTree, s0, f(1924817), Bend(workBytes = zerosBefore(1)))._1)
+    val canon17 = submit(relayTree, s0, f(1924817))
+    check("work bytes exactly the work's toBytes", true, canon17._1)
+    check("  after that row, its child (1924818) is accepted", true, submit(relayTree, canon17._2, f(1924818))._1)
+
+    println("\n== Relay Y: the header bytes must be its own serialisation, version 2 or more ==")
+    val noSer = compile(withoutCheck(relaySrc, "Global.serialize(hdr) == hb"))
+    check("real header 1924817: its own serialisation, version 4", true, submit(relayTree, s0, f(1924817))._1)
+    val size1 = rebuilt(f(1924817), bs => { bs(sizeByteAt(bs)) = 1; bs })
+    println(s"      size byte set to 1: same proof of work ${size1.parsed.checkPow}, another id ${hex(size1.id) != hex(f(1924817).id)}, serialises back to itself ${java.util.Arrays.equals(serialized(size1), size1.bytes)}")
+    check("ignored size byte set to 1 (same proof of work, another id)", false, submit(relayTree, s0, size1)._1)
+    check("  same header, TEST ONLY relay without the serialisation check", true, submit(noSer, s0, size1)._1)
+    val pk00 = rebuilt(f(1924817), bs => { bs(bs.length - 41) = 0; bs })
+    check("miner key 0x00 ++ 32 bytes, read as the point at infinity (same work)", false, submit(relayTree, s0, pk00)._1)
+    check("  same header, TEST ONLY relay without the serialisation check", true, submit(noSer, s0, pk00)._1)
 
     // ================= reading side =================
     println("\n== Reading side ==")

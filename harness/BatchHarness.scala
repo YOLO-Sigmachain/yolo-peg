@@ -31,7 +31,8 @@ import RelayHarness._
 object BatchHarness {
   case class BB(output: (State, State) => State = (_, h) => h, outTree: ErgoTree => ErgoTree = t => t,
                 workDelta: Int => BigInt = _ => BigInt(0), digestLie: Int = -1, keepAll: Boolean = false,
-                selfValue: Long = 1000000000L, outValueDelta: Long = 0L, outHeight: Int = 1000)
+                selfValue: Long = 1000000000L, outValueDelta: Long = 0L, outHeight: Int = 1000,
+                workBytes: (Int, Array[Byte]) => Array[Byte] = (_, w) => w)   // header i's work bytes, from its toByteArray
   case class Sub(r: Result, after: State, vars: Map[Byte, EvaluatedValue[_ <: SType]], self: ErgoBox, out: ErgoBoxCandidate)
 
   val P2PK_TREE: ErgoTree = ErgoTree.fromSigmaBoolean(ProveDlog(DLogProverInput(BigInt(12345).bigInteger).publicImage.value))
@@ -53,7 +54,7 @@ object BatchHarness {
       proofs += insertProof(cp, h.id, long8(h.height)).getOrElse(Array[Byte]())
       chain = chain :+ ((h.id, long8(h.height)))
       digests += (if (i == b.digestLie) Blake2b256(("lie" + i).getBytes) ++ Array[Byte](1) else cp.digest)
-      works += (work + b.workDelta(i)).toByteArray
+      works += b.workBytes(i, (work + b.workDelta(i)).toByteArray)
       recs += Rec(h.id, h.height, h.nBits, chain, work)
     }
     hs.indices.foreach { i => all.performOneOperation(Insert(ADKey @@ hs(i).id, ADValue @@ (long8(hs(i).height) ++ long8(hs(i).nBits) ++ digests(i) ++ works(i)))) }
@@ -174,6 +175,28 @@ object BatchHarness {
     val mid = bs.find(_.height == 1924990).get; val mp = bs.find(_.height == 1924989).get
     check("change inside a period, in the middle of a batch", false,
       submitBatch(ry, start(mp.id, mp.height, NBitsUtils.encodeCompactBits(mp.diff * 99 / 100), mp.diff), bs.filter(h => h.height >= 1924990 && h.height <= 1924995)).r)
+    // Decoded difficulties are compared inside a period. None of these Ergo nBits has a second encoding, so the
+    // same-difficulty cases are on Relay E below.
+    check("parent one mantissa step above (nBits + 1), first of a batch inside a period", false,
+      submitBatch(ry, start(mp.id, mp.height, mp.nBits + 1, NBitsUtils.decodeCompactBits(mp.nBits + 1)), bs.filter(h => h.height >= 1924990 && h.height <= 1924995)).r)
+
+    println("\n== Relay Y batch: the cumulative work bytes must be the work's toBytes ==")
+    check("header 1 of 1: work bytes zero-padded to 65,500 bytes", false, submitBatch(ry, s0, Seq(e1), BB(workBytes = (_, w) => padTo(65500)(w))).r)
+    check("header 2 of 2: one extra leading 0x00", false, submitBatch(ry, s0, Seq(e1, e2), BB(workBytes = (i, w) => if (i == 1) zerosBefore(1)(w) else w)).r)
+    check("header 1 of 2: one extra leading 0x00", false, submitBatch(ry, s0, Seq(e1, e2), BB(workBytes = (i, w) => if (i == 0) zerosBefore(1)(w) else w)).r)
+    val cy = submitBatch(ry, s0, Seq(e1))
+    check("work bytes exactly the work's toBytes", true, cy.r)
+    check("  after that row, its child (1924818) in the next batch", true, submitBatch(ry, cy.after, Seq(f(1924818))).r)
+
+    println("\n== Relay Y batch: the header bytes must be its own serialisation, version 2 or more ==")
+    val noSerY = compile(withoutCheck(srcY, "Global.serialize(h) == hbs(i)"))
+    val size1 = rebuilt(e2, b => { b(sizeByteAt(b)) = 1; b })
+    val pk00 = rebuilt(e2, b => { b(b.length - 41) = 0; b })
+    check("real headers 1924817, 1924818: their own serialisation, version 4", true, submitBatch(ry, s0, Seq(e1, e2)).r)
+    check("header 2 of 2 with its ignored size byte set to 1 (same work, another id)", false, submitBatch(ry, s0, Seq(e1, size1)).r)
+    check("  same batch, TEST ONLY relay without the serialisation check", true, submitBatch(noSerY, s0, Seq(e1, size1)).r)
+    check("header 2 of 2 with its miner key 0x00 ++ 32 bytes (same work)", false, submitBatch(ry, s0, Seq(e1, pk00)).r)
+    check("  same batch, TEST ONLY relay without the serialisation check", true, submitBatch(noSerY, s0, Seq(e1, pk00)).r)
 
     println("\n== Relay E batch: real YOLO headers ==")
     val y = ybnd
@@ -198,6 +221,45 @@ object BatchHarness {
     check("Relay E batch: first parent 1,000,000 below the tip", true, submitBatch(re, ydeep(1000000), Seq(y1, y2)).r)
     check("Relay E batch given Ergo headers", false, submitBatch(re, startAt(f(1924816)), Seq(e1, e2)).r)
     check("Relay Y batch given YOLO headers", false, submitBatch(ry, startAt(y.head), Seq(y1, y2)).r)
+
+    // Headers made from the real 122 to 130 of the YOLO boundary file and mined again (RelayHarness.mineYolo, starting at
+    // a nonce found once, so no search runs here).
+    def yh(n: Int): H = y.find(_.height == n).get
+    require(y.head.height == 122 && yh(122).nBits == 0x02138800L && yh(129).nBits == 0x021d4c00L, "expects yolo-headers-boundary.txt")
+    val s122 = startAt(yh(122))
+    println("\n== Relay E batch: the cumulative work bytes must be the work's toBytes ==")
+    check("header 1 of 1: work bytes zero-padded to 65,500 bytes", false, submitBatch(re, s122, Seq(y1), BB(workBytes = (_, w) => padTo(65500)(w))).r)
+    check("header 2 of 2: one extra leading 0x00", false, submitBatch(re, s122, Seq(y1, y2), BB(workBytes = (i, w) => if (i == 1) zerosBefore(1)(w) else w)).r)
+    check("header 1 of 2: one extra leading 0x00", false, submitBatch(re, s122, Seq(y1, y2), BB(workBytes = (i, w) => if (i == 0) zerosBefore(1)(w) else w)).r)
+    val ce = submitBatch(re, s122, Seq(y1))
+    check("work bytes exactly the work's toBytes", true, ce.r)
+    check("  after that row, its child (124) in the next batch", true, submitBatch(re, ce.after, Seq(y2)).r)
+
+    println("\n== Relay E batch: inside a period the decoded difficulty is compared, not nBits ==")
+    val a123 = remined(y1, 0x02138801L, yh(122).id, NONCE_123_ALT)
+    val a124 = remined(y2, 0x02138800L, a123.id, NONCE_124_ON_ALT)
+    val a129 = remined(yh(129), 0x021d4c01L, yh(128).id, NONCE_129_ALT)
+    val a130 = remined(yh(130), 0x021d4c00L, a129.id, NONCE_130_ON_ALT)
+    check("parent 122 recorded under 0x02138801 (also 5000), the real 123, 124", true,
+      submitBatch(re, start(yh(122).id, 122, 0x02138801L, yh(122).diff), Seq(y1, y2)).r)
+    check("parent 122 recorded at 5001 (another difficulty), the real 123 refused", false,
+      submitBatch(re, start(yh(122).id, 122, NBitsUtils.encodeCompactBits(BigInt(5001)), yh(122).diff), Seq(y1)).r)
+    val b123 = submitBatch(re, s122, Seq(a123))
+    check("mined 123' with nBits 0x02138801 (5000) on the real 122, mid-period", true, b123.r)
+    check("  then its child 124' (canonical 0x02138800) in the next batch", true, submitBatch(re, b123.after, Seq(a124)).r)
+    check("123', 124' as one batch", true, submitBatch(re, s122, Seq(a123, a124)).r)
+    val b129 = submitBatch(re, startAt(yh(128)), Seq(a129))
+    check("after the boundary: mined 129' with 0x021d4c01 (7500) on the real 128", true, b129.r)
+    check("  then its child 130' (canonical 0x021d4c00) in the next batch", true, submitBatch(re, b129.after, Seq(a130)).r)
+    check("the real 127, 128, then 129', 130': the boundary inside one batch", true, submitBatch(re, startAt(yh(126)), Seq(yh(127), yh(128), a129, a130)).r)
+
+    println("\n== Relay E batch: the header bytes must be its own serialisation, version 2 or more ==")
+    val v1 = version1Yolo(y1, NONCE_123_V1); val sz1 = sizeByteOneYolo(y1, NONCE_123_SIZE1)
+    check("real headers 123, 124: their own serialisation, version 4", true, submitBatch(re, s122, Seq(y1, y2)).r)
+    check("version 1 header 123, mined so the relay's slices find valid work", false, submitBatch(re, s122, Seq(v1)).r)
+    check("  same header, TEST ONLY relay without the version check", true, submitBatch(compile(withoutCheck(srcEb, "h.version >= 2.toByte")), s122, Seq(v1)).r)
+    check("header 123 with its size byte set to 1, mined again over the raw bytes", false, submitBatch(re, s122, Seq(sz1)).r)
+    check("  same header, TEST ONLY relay without the serialisation check", true, submitBatch(compile(withoutCheck(srcEb, "Global.serialize(h) == hb")), s122, Seq(sz1)).r)
 
     // A change of the table size N, on real headers of a second YOLO test chain mined with POW_OFFSET 1,587,197, where
     // N goes from entry 19 to entry 20 at height 96. Every relay marked "test relay" is a TEST-ONLY variant compiled

@@ -22,8 +22,9 @@
   //                  its RELAY_NFT; this script does not check it.
   //   R4 AvlTree     best chain: header id -> height (8 bytes), for the headers on the
   //                  tip's branch. pool_v0.es looks a header up here.
-  //   R5 AvlTree     all headers, on every branch: header id -> height (8) ++ nBits (8)
-  //                  ++ digest of that header's chain tree (33) ++ cumulative work.
+  //   R5 AvlTree     all headers, on every branch: header id -> height (8) ++ nBits (8,
+  //                  as the header carries it) ++ digest of that header's chain tree (33)
+  //                  ++ cumulative work (its BigInt.toBytes, at most 32 bytes).
   //                  pool_v0.es reads bytes 49 onward as the header's cumulative work.
   //   R6 Int         tip height.
   //   R7 Coll[Byte]  tip id.
@@ -37,12 +38,14 @@
   //   context      1 the new header's bytes, 3 proof of the parent's row in R5,
   //                4 the parent's chain tree, 5 proof for inserting the new header into
   //                that tree, 6 proof for inserting its row into R5, 7 its cumulative
-  //                work as bytes. Variable 2 is not read.
+  //                work as BigInt.toBytes. Variable 2 is not read.
   //   Checked here: the header's id is the hash of its bytes and its proof of work meets
-  //   its own nBits; its height is one above the parent's, however far below the tip
-  //   the parent is; nBits is unchanged inside a difficulty period and moves within
-  //   the bound after one; the given tree is the
-  //   parent's chain tree; R5 gains exactly the new row; the tip fields move to this
+  //   its own nBits; the bytes are the header's own serialisation and its version is at
+  //   least 2; its height is one above the parent's, however far below the tip
+  //   the parent is; the difficulty is unchanged inside a difficulty period and moves
+  //   within the bound after one; the given tree is the
+  //   parent's chain tree; variable 7 is exactly the new cumulative work's toBytes;
+  //   R5 gains exactly the new row; the tip fields move to this
   //   header on strictly more work and are otherwise unchanged; same script and tokens;
   //   value falls by no more than the reward and is at least FLOOR; creation height within
   //   FRESH blocks of HEIGHT.
@@ -108,6 +111,10 @@
   val q        = unsignedBigInt("115792089237316195423570985008687907852837564279074904382605163141518161494337")
   val validPow = hdr.id == id && hit < q / Global.decodeNbits(hdr.nBits).toUnsigned
   val diff     = Global.decodeNbits(hdr.nBits)       // difficulty, used as this header's work
+  // The bytes must be exactly what the parsed header serialises back to, and the version
+  // at least 2. Only then are the slices above the message and nonce the node checks:
+  // a skipped size byte or a version 1 solution would let work the node rejects pass.
+  val canonical = Global.serialize(hdr) == hb && hdr.version >= 2.toByte
 
   // 2. The parent is a header this relay already holds: its row in R5 gives its height,
   //    nBits, chain-tree digest and cumulative work.
@@ -125,13 +132,15 @@
   // that got that far ahead shut the heavier chain out for good.
   val heightOk = hdr.height.toLong == parentHeight + 1L
 
-  // 3. Difficulty bound. Inside a period the difficulty may not change. On the block after
+  // 3. Difficulty bound. Inside a period the difficulty may not change; the decoded values
+  //    are compared, as the node does, since several nBits encode the same difficulty and
+  //    the node accepts any of them. On the block after
   //    a period boundary (a parent height that is a multiple of EPOCH) it may rise to at
   //    most 1.5 times and fall to no less than half the parent's. The exact retarget is
   //    not recomputed, and an unchanged difficulty is always inside the bound. The half
   //    is passed through the nBits encoding so it is compared at nBits precision.
   val diffOk = if (parentHeight % EPOCH != 0L) {
-    hdr.nBits == parentNbits
+    diff == parentDiff
   } else {
     diff * 2 <= parentDiff * 3 && diff >= Global.decodeNbits(Global.encodeNbits(parentDiff / 2))
   }
@@ -139,7 +148,9 @@
   // 4. Record the header: extend the parent's chain tree, and add a row to the
   //    all-headers tree. The supplied tree must match the digest in the parent's row and
   //    have the same flags, key length and value length as R4. Inserting an id already
-  //    in R5 fails, so no header is recorded twice.
+  //    in R5 fails, so no header is recorded twice. The cumulative work bytes must be
+  //    exactly cumWork.toBytes: they are stored in the row, and padded bytes could make
+  //    the row too long to prove, so no child could be added.
   val cumWork       = parentCumWork + diff
   val cumWorkBytes  = getVar[Coll[Byte]](7).get
   val heightBytes   = longToByteArray(hdr.height.toLong)
@@ -152,7 +163,7 @@
                  parentChain.enabledOperations == bestChain.enabledOperations &&
                  parentChain.keyLength == bestChain.keyLength &&
                  parentChain.valueLengthOpt == bestChain.valueLengthOpt &&
-                 byteArrayToBigInt(cumWorkBytes) == cumWork &&
+                 cumWorkBytes == cumWork.toBytes &&
                  out.R5[AvlTree].get == newAllHeaders
 
   // 5. The tip moves only on strictly more work. Otherwise every tip field stays as it was.
@@ -180,5 +191,5 @@
                out.value >= SELF.value - reward && out.value >= FLOOR &&
                out.creationInfo._1 >= HEIGHT - FRESH
 
-  sigmaProp(validPow && heightOk && diffOk && recordOk && tipOk && selfOk)
+  sigmaProp(validPow && canonical && heightOk && diffOk && recordOk && tipOk && selfOk)
 }
