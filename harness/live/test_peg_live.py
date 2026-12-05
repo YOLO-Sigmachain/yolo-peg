@@ -238,7 +238,8 @@ class Mock:
             return 200, {"boxId": i, "spentTransactionId": self.spent.get(i)}
         if p.startswith("/blockchain/transaction/byId/"):
             i = p.rsplit("/", 1)[1]
-            return (200, {"id": i, "inclusionHeight": self.included[i], "blockId": "cd" * 32}) if i in self.included else (404, {"error": 404})
+            # the block it is in: the node's block at that height (a test makes the index stale with a hook)
+            return (200, {"id": i, "inclusionHeight": self.included[i], "blockId": self.header_at(self.included[i])["id"]}) if i in self.included else (404, {"error": 404})
         if p.startswith("/transactions/unconfirmed/byTransactionId/"):
             i = p.rsplit("/", 1)[1]
             return (200, {"id": i}) if i in self.mempool else (404, {"error": 404})
@@ -330,10 +331,72 @@ refuse = a.get("expect") == "refuse"
 interp = {"inputs": [{"input": label, "ok": not refuse}] if self_id else []}
 if self_id and not refuse:
     interp["acceptedThroughHeight"] = h + int(ctl.get("through", 20))
+
+
+# As the builder does: the relay rebuilt from its header files, start and done (the tip moves only on more work), for
+# the relay-update tip note and a payout's off-best-chain note.
+def hdr_info(paths):
+    m = {}
+    for path in paths.split(","):
+        for l in open(path):
+            x = l.split()
+            if x:
+                bs = bytes.fromhex(x[2])
+                i = 1 + 32 * 3 + 33
+                while bs[i] & 0x80:
+                    i += 1
+                i += 1 + 32
+                m[x[1]] = (int(x[0]), bs[1:33].hex(), int.from_bytes(bs[i:i + 4], "big"))
+    return m
+
+
+def work(nb):
+    size, word = nb >> 24, nb & 0x007fffff
+    return word >> (8 * (3 - size)) if size <= 3 else word << (8 * (size - 3))
+
+
+def replay(m, start, done):
+    cum, tip = {start: work(m[start][2])}, start
+    for i in done:
+        cum[i] = cum[m[i][1]] + work(m[i][2])
+        if cum[i] > cum[tip]:
+            tip = i
+    return cum, tip
+
+
+def listarg(v):
+    return [l.strip() for l in open(v[1:]) if l.strip()] if v.startswith("@") else [x for x in v.split(",") if x]
+
+
+notes = []
+try:
+    if cmd == "relay-update":
+        m = hdr_info(a["headers"])
+        done, nxt = listarg(a.get("done", "")), listarg(a["next"])
+        _, before = replay(m, a["start"], done)
+        cum2, after = replay(m, a["start"], done + nxt)
+        tipnote = ("the tip moves to %s.. at %d" % (after[:16], m[after][0])) if after != before else ("the tip stays at %d" % m[before][0])
+        if ctl.get("wrongTipNote"):
+            tipnote = "the tip stays at 0"
+        tipnote += ctl.get("tipNoteSuffix", "")
+        notes.append("%d header(s), heights %d to %d; %s; the relay then holds %d headers" % (len(nxt), m[nxt[0]][0], m[nxt[-1]][0], tipnote, len(cum2)))
+    if cmd in ("claim", "release") and not ctl.get("noOffNote"):
+        m = hdr_info(a["relayHeaders"])
+        _, x = replay(m, a["relayStart"], listarg(a.get("relayDone", "")))
+        best = set()
+        while x in m:
+            best.add(x)
+            if x == a["relayStart"]:
+                break
+            x = m[x][1]
+        if a["header"] not in best:
+            notes.append("the header is not on the relay's best chain")
+except (KeyError, OSError, IndexError, ValueError):
+    pass
 spec = {"action": cmd, "chain": a.get("chain", "yolo"), "height": h, "expect": "refuse" if refuse else "accept",
         "interpreter": interp, "permanentlyLocked": 0, "contractInputs": 1 if self_id else 0,
         "inputs": ([{"boxId": mint, "extension": {}}] if mint else []) + ([{"boxId": self_id, "extension": {}}] if self_id else []),
-        "dataInputs": [], "outputs": outs, "funding": {"value": value, "tokens": fund_tokens}, "notes": []}
+        "dataInputs": [], "outputs": outs, "funding": {"value": value, "tokens": fund_tokens}, "notes": notes}
 if mint:
     spec["mintFirstInput"] = mint
 open(a["out"], "w").write(json.dumps(spec))
@@ -2006,15 +2069,17 @@ class TestRealJars(unittest.TestCase):
         with open(os.path.join(self.run_dir, "runbook.json"), "w") as f:
             json.dump(self.steps, f)
 
-    def approve(self):
+    def approve(self, steps=("e-split", "e-pause"), alts=()):
         def sha(p):
             with open(p, "rb") as f:
                 return hashlib.sha256(f.read()).hexdigest()
         routes = {k: 60 for k in ALL_ROUTES}
+        for n in alts:
+            routes.update({n + " " + k: 60 for k in ALL_ROUTES})
         with open(os.path.join(self.run_dir, "approved.json"), "w") as f:
             json.dump({"runId": self.state()["runId"], "runbookSha256": sha(os.path.join(self.run_dir, "runbook.json")),
                        "configSha256": sha(os.path.join(self.run_dir, "config.json")), "builderJarSha256": sha(self.cfg["builderJar"]),
-                       "signerJarSha256": sha(self.cfg["signerJar"]), "steps": ["e-split", "e-pause"], "routes": routes,
+                       "signerJarSha256": sha(self.cfg["signerJar"]), "steps": list(steps), "routes": routes,
                        "ceiling": 2000000000, "payerAddress": self.eaddr}, f)
 
     def tearDown(self):
@@ -2062,6 +2127,203 @@ class TestRealJars(unittest.TestCase):
                     self.assertNotIn("gadget orbit lumber", f.read(), n)
         with open(os.path.join(self.run_dir, "record.txt")) as f:
             self.assertEqual(len(f.read().strip().splitlines()), 6)
+
+    # ---- the new fork paths with the real jars: real Ergo headers with a real fork, served by the ergo mock
+    @staticmethod
+    def fork_headers():
+        """harness/ergo-headers-fork.txt as {(height, tag): header JSON as a node serves it}, each checked to give back
+        its own bytes and id through the driver's serialiser."""
+        out = {}
+        with open(os.path.join(os.path.dirname(LIVE), "ergo-headers-fork.txt")) as f:
+            for ln in f:
+                x = ln.split()
+                if not x:
+                    continue
+                bs = bytes.fromhex(x[2])
+                ts, i = DRV.read_vlq(bs, 130)
+                ext, nb = bs[i:i + 32].hex(), int.from_bytes(bs[i + 32:i + 36], "big")
+                h, i = DRV.read_vlq(bs, i + 36)
+                votes, i = bs[i:i + 3].hex(), i + 3
+                if bs[0] > 1:
+                    assert bs[i] == 0, "unparsed bytes in a fixture header"
+                    i += 1
+                hj = {"version": bs[0], "parentId": bs[1:33].hex(), "adProofsRoot": bs[33:65].hex(), "transactionsRoot": bs[65:97].hex(),
+                      "stateRoot": bs[97:130].hex(), "timestamp": ts, "extensionHash": ext, "nBits": nb, "height": h, "votes": votes,
+                      "unparsedBytes": "", "powSolutions": {"pk": bs[i:i + 33].hex(), "n": bs[i + 33:i + 41].hex()}, "id": x[1]}
+                assert i + 41 == len(bs) and DRV.header_bytes(hj) == bs and blake(bs).hex() == x[1] and h == int(x[0])
+                out[(h, x[3])] = hj
+        return out
+
+    def serve(self, branch):
+        """The ergo mock's best chain is the fixture's main headers, with the orphan at 1924818 in place of the main one
+        and the chain ending there (branch "orphan"), or the main headers through 1924821 (branch "main"). Every
+        fixture header stays known by id."""
+        hs = self.fork_headers()
+        top = 1924818 if branch == "orphan" else 1924821
+        self.e.hdr = {h: j for (h, tag), j in hs.items() if tag == "main" and h <= top}
+        if branch == "orphan":
+            self.e.hdr[1924818] = hs[(1924818, "orphan")]
+        self.e.by_id = {j["id"]: j for j in hs.values()}
+        self.e.height = top
+        return hs
+
+    def begin(self, steps, approved, tokens=None, alts=None, **cfg):
+        """A new runbook and config, the state written as the driver writes it on a run's first command (plus TEST
+        tokens), and the approval for the steps that ask the ergo node (or an alt node) anything."""
+        self.cfg.update(cfg)
+        if alts:
+            self.cfg["chains"]["yolo"]["altNodes"] = {n: m.url for n, m in alts.items()}
+        with open(os.path.join(self.run_dir, "config.json"), "w") as f:
+            json.dump(self.cfg, f)
+        self.steps = steps
+        with open(os.path.join(self.run_dir, "runbook.json"), "w") as f:
+            json.dump(steps, f)
+        with open(os.path.join(self.run_dir, "runbook.json"), "rb") as f:
+            st = DRV.new_state(hashlib.sha256(f.read()).hexdigest())
+        st["tokens"].update(tokens or {})
+        with open(os.path.join(self.run_dir, "state.json"), "w") as f:
+            json.dump(st, f)
+        self.approve(steps=approved, alts=list(alts or {}))
+        self.assertEqual(self.drive("plan"), 0)
+
+    def spec_notes(self, sub):
+        with open(os.path.join(self.run_dir, "work", sub, "spec.json")) as f:
+            return json.load(f).get("notes") or []
+
+    def log_text(self):
+        with open(os.path.join(self.run_dir, "run.log")) as f:
+            return f.read()
+
+    def test_real_jars_saved_feeds_through_a_real_fork(self):
+        hs = self.serve("orphan")
+        hid = {k: j["id"] for k, j in hs.items()}
+        o18, m18, m19, m20, m21 = hid[(1924818, "orphan")], hid[(1924818, "main")], hid[(1924819, "main")], hid[(1924820, "main")], hid[(1924821, "main")]
+        m17 = hid[(1924817, "main")]
+        feed = lambda sid, **p: {"id": sid, "chain": "yolo", "action": "relay-feed", "expect": "mined", "params": dict({"role": "relayY"}, **p)}
+        steps = [
+            {"id": "y-split", "chain": "yolo", "action": "split", "expect": "mined", "params": {"outputs": [{"value": 2000000000, "as": "mintRelayY"}]}},
+            {"id": "y-relay", "chain": "yolo", "action": "start-relay", "expect": "mined",
+             "params": {"role": "relayY", "file": "relay_y_v0.es", "startHeight": 1924816, "value": 1000000000, "mintFrom": "$boxes.mintRelayY"}},
+            {"id": "e-save-a", "chain": "ergo", "action": "save-headers", "expect": "checked", "params": {"from": 1924817, "to": 1924818, "as": "orphanSide"}},
+            feed("y-feed-a", saved="orphanSide", maxUpdates=2, expectTip="moves"),
+            {"id": "e-save-b", "chain": "ergo", "action": "save-headers", "expect": "checked", "params": {"from": 1924818, "to": 1924820, "as": "mainSide"}},
+            feed("y-feed-b", saved="mainSide", count=1, maxUpdates=1, expectTip="stays"),
+            feed("y-feed-c", saved="mainSide", first=1, maxUpdates=2, expectTip="moves"),
+            feed("y-feed-d", height=1924821, maxUpdates=1)]
+        self.begin(steps, ["y-relay", "e-save-a", "e-save-b", "y-feed-d"], sourceLag=0)
+        # The orphan branch: 1924817 then the orphan 1924818, each moving the tip.
+        self.assertEqual(self.drive("run", "--upto", "y-feed-a"), 0)
+        st = self.state()
+        self.assertEqual(st["relays"]["relayY"]["start"], hid[(1924816, "main")])
+        self.assertEqual(st["relays"]["relayY"]["done"], [m17, o18])
+        self.assertIn("y-feed-a: 2 saved header(s) of orphanSide recorded by relayY; its tip is %s at 1924818 (expectTip moves holds)" % o18[:16], self.log_text())
+        # The node goes over to the main branch; the other side is saved from it.
+        self.serve("main")
+        self.assertEqual(self.drive("run", "--upto", "e-save-b"), 0)
+        self.assertEqual([x[1] for x in self.state()["saved"]["mainSide"]["headers"]], [m18, m19, m20])
+        # A wrong expectTip (moves, for a header of equal work) stops before the builder, the signer or a send.
+        wrong = os.path.join(self.tmp, "runbook-wrong.json")
+        with open(wrong, "w") as f:
+            json.dump([dict(s, params=dict(s["params"], expectTip="moves")) if s["id"] == "y-feed-b" else s for s in steps], f)
+        posts = len(self.y.sent_bodies)
+        self.assertEqual(self.drive("--runbook", wrong, "run", "--upto", "y-feed-b"), 2)
+        self.assertIn("y-feed-b: expectTip moves cannot hold: after the slice the relay's tip would be %s, not %s; nothing sent" % (o18, m18), self.log_text())
+        self.assertFalse(os.path.exists(os.path.join(self.run_dir, "work", "y-feed-b.1")))
+        self.assertEqual(len(self.y.sent_bodies), posts)
+        # The other side: its first header (equal work) keeps the tip, the rest move it; then a normal feed goes on.
+        self.assertEqual(self.drive("run", "--upto", "y-feed-d"), 0)
+        st = self.state()
+        self.assertEqual(st["relays"]["relayY"]["done"], [m17, o18, m18, m19, m20, m21])
+        self.assertIn("y-feed-b: 1 saved header(s) of mainSide recorded by relayY; its tip is %s at 1924818 (expectTip stays holds)" % o18[:16], self.log_text())
+        self.assertIn("y-feed-c: 2 saved header(s) of mainSide recorded by relayY; its tip is %s at 1924820 (expectTip moves holds)" % m20[:16], self.log_text())
+        self.assertEqual(st["steps"]["y-feed-d"]["status"], "DONE")
+        # The notes the driver matched are the real builder's own, word for word.
+        want = {"y-feed-a.1": (1924817, "the tip moves to %s.. at 1924817" % m17[:16], 2), "y-feed-a.2": (1924818, "the tip moves to %s.. at 1924818" % o18[:16], 3),
+                "y-feed-b.1": (1924818, "the tip stays at 1924818", 4), "y-feed-c.1": (1924819, "the tip moves to %s.. at 1924819" % m19[:16], 5),
+                "y-feed-c.2": (1924820, "the tip moves to %s.. at 1924820" % m20[:16], 6), "y-feed-d.1": (1924821, "the tip moves to %s.. at 1924821" % m21[:16], 7)}
+        for sub, (h, tip, n) in want.items():
+            self.assertEqual(st["steps"][sub]["status"], "SETTLED", sub)
+            self.assertEqual(self.spec_notes(sub)[0], "1 header(s), heights %d to %d; %s; the relay then holds %d headers" % (h, h, tip, n), sub)
+        self.assertIn(st["boxes"]["relayY"], self.y.bytes)
+        self.assertNotIn(st["boxes"]["relayY"], self.y.spent)
+        self.assertEqual(len(self.y.sent_bodies), posts + 4)
+
+    def test_real_jars_held_lock_send_held_and_reorg_settle(self):
+        self.serve("main")
+        alt = Mock("yolo-alt", self.ytree)
+        alt.genesis = self.y.genesis
+        self.addCleanup(alt.close)
+        alt.info_hook = ReorgBase.info_with(self, peersCount=0, isMining=True)
+        signers = {"SIGNER_%d" % (i + 1): self.pause[i]["publicKey"] for i in range(3)}
+        lock = lambda sid, amount, **p: {"id": sid, "chain": "yolo", "action": "lock", "expect": "mined",
+                                         "params": dict({"amount": amount, "recipientTree": "$payer.ergo"}, **p)}
+        steps = [
+            {"id": "y-split", "chain": "yolo", "action": "split", "expect": "mined",
+             "params": {"outputs": [{"value": 2000000000, "as": "mintPauseY"}, {"value": 2000000000, "as": "mintRelayY"}, {"value": 2000000000, "as": "mintVault"}]}},
+            {"id": "y-pause", "chain": "yolo", "action": "start-pause", "expect": "mined",
+             "params": dict(signers, role="pauseY", value=1000000000, mintFrom="$boxes.mintPauseY")},
+            {"id": "y-relay", "chain": "yolo", "action": "start-relay", "expect": "mined",
+             "params": {"role": "relayY", "file": "relay_y_v0.es", "startHeight": 1924816, "value": 1000000000, "mintFrom": "$boxes.mintRelayY"}},
+            {"id": "y-vault", "chain": "yolo", "action": "start-vault", "expect": "mined",
+             "params": {"RELAY_NFT": "$tokens.relayYNft", "POOL_NFT": "$tokens.poolNft", "PAUSE_NFT": "$tokens.pauseYNft", "value": 1000000000,
+                        "mintFrom": "$boxes.mintVault"}},
+            lock("yh", 1000000000, hold=True),
+            lock("yd", 2000000000),
+            {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1", "requirePeers": 0, "requireMining": True}},
+            {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"live": ["yh"], "dead": ["yd"]}},
+            lock("yl2", 1500000000)]
+        # The Pool is never started here: its NFT is a TEST id, which the Vault is compiled with and every lock names.
+        pool_nft = {"poolNft": {"id": blake(b"TEST token poolNft").hex(), "chain": "ergo", "amount": 1}}
+        self.begin(steps, ["y-relay", "sh"], tokens=pool_nft, alts={"alt1": alt})
+        self.assertEqual(self.drive("run", "--upto", "yh"), 0)
+        st = self.state()
+        v0, yh = st["boxes"]["vault"], st["steps"]["yh"]
+        self.assertEqual(yh["status"], "HELD")
+        self.assertEqual((yh["firstInput"], yh["snapshot"]["vaultBox"], st["records"]["vault"]["locks"]), (v0, v0, []))
+        self.assertGreater(yh["acceptedThroughHeight"], yh["heldAt"])
+        held = ReorgBase.body(self, "yh")
+        self.assertNotIn(held["id"], [b["id"] for b in self.y.sent_bodies])
+        self.assertEqual(held["inputs"][0]["boxId"], v0)
+        self.assertTrue(all(i["spendingProof"]["proofBytes"] for i in held["inputs"] if i["boxId"] in yh["reservedByHold"]))   # the payer signed
+        # The normal lock spends the same Vault box, with none of the held lock's payer boxes.
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        yd_body = ReorgBase.body(self, "yd")
+        self.assertEqual(yd_body["inputs"][0]["boxId"], v0)
+        self.assertFalse(set(yh["reservedByHold"]) & {i["boxId"] for i in yd_body["inputs"]})
+        before = self.state()
+        # The held bytes go to the alt node only, after its guard, and change no books.
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        st = self.state()
+        self.assertEqual(st["steps"]["sh"]["status"], "DONE")
+        self.assertEqual(alt.sent_bodies, [held])
+        self.assertNotIn(held["id"], [b["id"] for b in self.y.sent_bodies])
+        for k in ("boxes", "records", "outflow", "reserved"):
+            self.assertEqual(st[k], before[k], k)
+        # The rejoin: the main node drops the normal lock and takes the held one.
+        ReorgBase.drop_tx(self, self.y, yd_body)
+        self.y.apply(held)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        yd = before["steps"]["yd"]
+        rec = blake(bytes.fromhex(self.etree)).hex()
+        self.assertEqual(st["steps"]["rs"]["status"], "DONE")
+        self.assertEqual((st["steps"]["yh"]["status"], st["steps"]["yd"]["status"]), ("SETTLED", "ROLLED-BACK"))
+        self.assertEqual(st["steps"]["yd"]["rolledBackBy"], yh["txId"])
+        self.assertEqual(st["boxes"]["vault"], yh["outputIds"][0])
+        self.assertIn(st["boxes"]["vault"], self.y.bytes)
+        self.assertEqual(st["records"]["vault"]["locks"], [[rec, 1000000000]])
+        self.assertEqual(st["outflow"]["yolo"], before["outflow"]["yolo"] - yd["outflow"] + yh["outflow"])
+        for b in yh["reservedByHold"]:
+            self.assertNotIn(b, st["reserved"])
+        lines = ReorgBase.record_lines(self)
+        self.assertTrue(any("| yd | reorg-settle rs: ROLLED-BACK" in l for l in lines))
+        self.assertTrue(any("| yh | reorg-settle rs: live" in l for l in lines))
+        # The real builder takes the books as put right: the next lock spends the held lock's Vault box as lock number 1.
+        self.assertEqual(self.drive("run", "--upto", "yl2"), 0)
+        st = self.state()
+        self.assertEqual(ReorgBase.body(self, "yl2")["inputs"][0]["boxId"], yh["outputIds"][0])
+        self.assertEqual(st["records"]["vault"]["locks"], [[rec, 1000000000], [rec, 1500000000]])
+        self.assertTrue(any(n.startswith("lock number 1: 1500000000 to recipient hash " + rec) for n in self.spec_notes("yl2")))
 
 
 class TestRelayTestFloor(Base):
@@ -2322,6 +2584,1771 @@ class TestReleasePlan(Base):
                 s = dict(step, id="x", expect=expect)
                 with self.subTest(action=step["action"], params=step["params"], expect=expect):
                     self.assertEqual(r.planned(s), want if expect == "mined" else (0, 0, 0, 0))
+
+
+class ReorgBase(Base):
+    """A YOLO chain reorganised on purpose: a second YOLO node (the alt node, a third mock with the yolo genesis), a
+    held lock, the main node's branch that loses, and the rejoin, done by hand on the mocks."""
+
+    def setUp(self):
+        super().setUp()
+        self.a = Mock("yolo-alt", self.ytree)
+        self.a.genesis = self.y.genesis
+        self.cfg["chains"]["yolo"]["altNodes"] = {"alt1": self.a.url}
+        self.write_cfg()
+
+    def tearDown(self):
+        self.a.close()
+        super().tearDown()
+
+    def routes(self):
+        r = {k: 100 for k in ALL_ROUTES}
+        r.update({"alt1 " + k: 100 for k in ALL_ROUTES})
+        return r
+
+    def body(self, sid):
+        with open(os.path.join(self.run_dir, "tx", sid + ".json")) as f:
+            return json.load(f)["tx"]
+
+    def drop_tx(self, m, body):
+        """A transaction rolled back on a mock: out of the chain, its inputs unspent again, its outputs gone."""
+        txid = body["id"]
+        m.included.pop(txid, None)
+        for i in body["inputs"]:
+            if m.spent.get(i["boxId"]) == txid:
+                del m.spent[i["boxId"]]
+        for k, o in enumerate(body["outputs"]):
+            bid = blake(box_bytes(o["value"], o["ergoTree"], o["creationHeight"], o["assets"], o["additionalRegisters"], txid, k)).hex()
+            m.bytes.pop(bid, None)
+            m.payer = [x for x in m.payer if x[0] != bid]
+
+    def record_lines(self):
+        p = os.path.join(self.run_dir, "record.txt")
+        if not os.path.exists(p):
+            return []
+        with open(p) as f:
+            return [l.strip() for l in f if l.strip()]
+
+    def info_with(self, **extra):
+        def hook(m):
+            j = {"fullHeight": m.height, "bestFullHeaderId": m.header_at(m.height)["id"], "genesisBlockId": m.genesis,
+                 "parameters": {"blockVersion": m.block_version}}
+            j.update(extra)
+            return 200, j
+        return hook
+
+
+class TestHoldAndReorg(ReorgBase):
+    LOCK = {"amount": 1000000000, "recipientTree": "$payer.ergo"}
+
+    def book(self, rs_params=None, sh_params=None, extra=()):
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": dict(self.LOCK, hold=True)},
+                      {"id": "yd", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 2000000000, "recipientTree": "$payer.ergo"}},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": dict({"step": "yh", "node": "alt1"}, **(sh_params or {}))},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": rs_params or {"live": ["yh"], "dead": ["yd"]}}]
+                     + list(extra))
+        self.world()
+        self.approve(steps=("sh",), routes=self.routes())
+
+    def to_rejoin(self, adopt=True):
+        """Held, the losing lock settled on the main node, the held one through the alt node, then the main node rolls
+        back the losing lock and (adopt) takes the held one."""
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        self.drop_tx(self.y, self.body("yd"))
+        if adopt:
+            self.y.apply(self.body("yh"))
+
+    def test_a_held_lock_is_kept_reserved_and_never_sent(self):
+        self.book()
+        v0 = self.state()["boxes"]["vault"]
+        self.assertEqual(self.drive("run", "--upto", "yh"), 0)
+        st = self.state()
+        t = st["steps"]["yh"]
+        self.assertEqual(t["status"], "HELD")
+        self.assertEqual(self.posts(self.y), 0)
+        self.assertEqual(self.posts(self.y, "/transactions/check"), 1)
+        self.assertTrue(os.path.exists(t["txFile"]))
+        self.assertEqual(t["firstInput"], v0)
+        self.assertEqual(st["boxes"]["vault"], v0)                    # not advanced
+        self.assertEqual(st["records"]["vault"]["locks"], [])
+        self.assertTrue(t["reservedByHold"])
+        for b in t["reservedByHold"]:
+            self.assertIn(b, st["reserved"])
+        self.assertEqual(t["snapshot"]["vaultBox"], v0)
+        calls = len(self.stub_calls())
+        self.assertEqual(self.drive("run", "--upto", "yh"), 0)        # never built, signed or sent again
+        self.assertEqual(len(self.stub_calls()), calls)
+        self.assertEqual(self.posts(self.y), 0)
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)        # the next lock spends the same Vault box
+        st = self.state()
+        yd = self.body("yd")
+        self.assertEqual(yd["inputs"][0]["boxId"], v0)
+        self.assertFalse(set(t["reservedByHold"]) & {i["boxId"] for i in yd["inputs"]})
+        self.assertEqual(self.posts(self.y), 1)
+        rc, out, _ = self.drive_err("status")
+        self.assertEqual(rc, 0)
+        self.assertIn("HELD", out)
+
+    def test_send_held_posts_to_the_alt_node_only_and_changes_no_books(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        before = self.state()
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        st = self.state()
+        t = st["steps"]["sh"]
+        self.assertEqual(t["status"], "DONE")
+        self.assertEqual(t["txId"], st["steps"]["yh"]["txId"])
+        self.assertEqual(t["altBlock"], self.a.included[t["txId"]])
+        self.assertEqual(self.a.sent_bodies, [self.body("yh")])
+        self.assertEqual(self.posts(self.y), 1)                       # yd only
+        for k in ("boxes", "records", "outflow", "reserved"):
+            self.assertEqual(st[k], before[k], k)
+        self.assertEqual(st["steps"]["yh"]["status"], "HELD")
+        self.assertIn("alt1 POST /transactions", st["ergoRequests"])
+        self.assertEqual(self.e.requests, [])
+
+    def test_send_held_needs_an_approval_and_stops_past_the_accepted_height(self):
+        self.book()
+        os.remove(os.path.join(self.run_dir, "approved.json"))
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)
+        self.assertEqual(self.a.requests, [])
+        self.assertIn("no request of any kind is made to an alt node", self.log_text())
+        self.approve(steps=("sh",), routes=self.routes())
+        self.a.height = self.state()["steps"]["yh"]["acceptedThroughHeight"]
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)
+        self.assertIn("can be accepted only through", self.log_text())
+        self.assertEqual(self.posts(self.a), 0)
+
+    def test_send_held_guards_on_peers_and_mining(self):
+        for name, info, ok in (("fields missing", {}, False), ("peers 1", {"peersCount": 1, "isMining": True}, False),
+                               ("not mining", {"peersCount": 0, "isMining": False}, False), ("peers as text", {"peersCount": "0", "isMining": True}, False),
+                               ("both hold", {"peersCount": 0, "isMining": True}, True)):
+            with self.subTest(case=name):
+                self.fresh()
+                self.book(sh_params={"requirePeers": 0, "requireMining": True})
+                self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+                self.a.info_hook = self.info_with(**info)
+                self.assertEqual(self.drive("run", "--upto", "sh"), 0 if ok else 2)
+                self.assertEqual(self.posts(self.a), 1 if ok else 0)
+                if not ok:
+                    self.assertIn("sh: the alt node alt1 reports", self.log_text())
+                    self.assertEqual(self.state()["steps"]["sh"]["status"], "NEW")
+
+    def test_reorg_settle_puts_the_yolo_side_right(self):
+        self.book(extra=[{"id": "yl2", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 300000000, "recipientTree": "$payer.ergo"}}])
+        self.to_rejoin()
+        st0 = self.state()
+        yh, yd = st0["steps"]["yh"], st0["steps"]["yd"]
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        rec = blake(bytes.fromhex(self.etree)).hex()
+        self.assertEqual(st["steps"]["rs"]["status"], "DONE")
+        self.assertEqual(st["steps"]["yd"]["status"], "ROLLED-BACK")
+        self.assertEqual(st["steps"]["yd"]["rolledBackBy"], yh["txId"])
+        self.assertEqual(st["steps"]["yh"]["status"], "SETTLED")
+        self.assertTrue(st["steps"]["yh"]["booked"])
+        self.assertEqual(st["boxes"]["vault"], yh["outputIds"][0])
+        self.assertEqual(st["records"]["vault"]["locks"], [[rec, 1000000000]])
+        self.assertEqual(st["outflow"]["yolo"], st0["outflow"]["yolo"] - yd["outflow"] + yh["outflow"])
+        for b in yh["reservedByHold"]:
+            self.assertNotIn(b, st["reserved"])
+        self.assertEqual(st["proofs"], st0["proofs"])                  # a proof fetched before is kept untouched
+        lines = self.record_lines()
+        self.assertTrue(any("| yd | reorg-settle rs: ROLLED-BACK" in l for l in lines))
+        self.assertTrue(any("| yh | reorg-settle rs: live" in l for l in lines))
+        self.assertEqual(self.drive("run", "--upto", "yl2"), 0)       # the run goes on over the rolled-back step
+        st = self.state()
+        self.assertEqual(self.body("yl2")["inputs"][0]["boxId"], yh["outputIds"][0])
+        self.assertEqual(len(st["records"]["vault"]["locks"]), 2)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)        # DONE stays DONE: no more requests to decide
+        rc, out, _ = self.drive_err("status")
+        self.assertIn("ROLLED-BACK", out)
+
+    def test_dry_send_held_and_dry_reorg_settle_change_nothing(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.assertEqual(self.drive("dry", "sh"), 0)
+        self.assertEqual((self.posts(self.a, "/transactions/check"), self.posts(self.a)), (1, 0))
+        self.assertEqual(self.state()["steps"].get("sh", {}).get("status", "NEW"), "NEW")
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        self.drop_tx(self.y, self.body("yd"))
+        self.y.apply(self.body("yh"))
+        st0 = self.state()
+        self.assertEqual(self.drive("dry", "rs"), 0)
+        self.assertIn("dry rs: decided", self.log_text())
+        st = self.state()
+        for k in ("boxes", "records", "outflow", "reserved"):
+            self.assertEqual(st[k], st0[k], k)
+        self.assertEqual(st["steps"]["yd"]["status"], "SETTLED")
+        self.assertEqual(self.drive("witness", "sh"), 0)
+
+    def test_a_dead_step_still_in_the_pool_waits_with_boxes_kept(self):
+        self.book()
+        self.to_rejoin()
+        yd = self.state()["steps"]["yd"]["txId"]
+        self.y.mempool.add(yd)
+        st0 = self.state()
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        st = self.state()
+        self.assertIn("still in the main node's pool", self.log_text())
+        for k in ("boxes", "records", "outflow", "reserved"):
+            self.assertEqual(st[k], st0[k], k)
+        self.assertEqual(st["steps"]["yd"]["status"], "SETTLED")
+        self.assertEqual(st["steps"]["yh"]["status"], "HELD")
+        self.y.mempool.clear()
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        self.assertEqual(self.state()["steps"]["yd"]["status"], "ROLLED-BACK")
+
+    def test_unknown_answers_decide_nothing(self):
+        cases = {"a 404 for the box": lambda path: (404, {"error": 404}) if path.startswith("/blockchain/box/byId/") else None,
+                 "a 500 for the spender": lambda path: (500, {"error": 500}) if path.startswith("/blockchain/transaction/byId/") else None,
+                 "a 404 for the Vault box": lambda path: (404, {"error": 404}) if path.startswith("/utxo/byIdBinary/") else None}
+        for name, hook in list(cases.items()) + [("garbage for the box", None)]:
+            with self.subTest(case=name):
+                self.fresh()
+                self.book()
+                self.to_rejoin()
+                st0 = self.state()
+                if hook:
+                    self.y.get_hook = hook
+                else:
+                    self.y.raw_hook = lambda m, p: (200, {"Content-Type": "application/json", "Content-Length": "3"}, b"[1,") if p.startswith("/blockchain/box/byId/") else None
+                self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+                st = self.state()
+                for k in ("boxes", "records", "outflow", "reserved"):
+                    self.assertEqual(st[k], st0[k], k)
+                self.assertEqual(st["steps"]["yd"]["status"], "SETTLED")
+                self.assertNotIn("STOP |", self.log_text())
+                self.y.get_hook = self.y.raw_hook = None
+                self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+
+    def test_wrong_fates_stop(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)        # no reorganisation on the main node
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("rs: dead step yd: its first input", self.log_text())
+        self.assertIn("did not lose", self.log_text())
+        self.assertEqual(self.state()["steps"]["yd"]["status"], "SETTLED")
+        self.fresh()
+        self.book()
+        self.to_rejoin(adopt=False)                                   # a third transaction spent the Vault box
+        v0 = self.state()["steps"]["yh"]["firstInput"]
+        self.y.height += 1
+        self.y.spent[v0] = "ee" * 32
+        self.y.included["ee" * 32] = self.y.height
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("rs: live step yh: its first input %s was spent by another transaction" % v0, self.log_text())
+        self.assertEqual(self.state()["steps"]["yh"]["status"], "HELD")
+
+    def test_live_not_yet_in_the_chain_waits(self):
+        self.book()
+        self.to_rejoin(adopt=False)                                   # rolled back, the held one not yet mined
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertIn("not yet in the chain", self.log_text())
+        self.y.apply(self.body("yh"))
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+
+    def test_a_vault_step_since_the_hold_that_is_not_named_stops(self):
+        self.book(rs_params={"live": ["yh"]})
+        self.to_rejoin()
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("not the held snapshot plus the dead steps", self.log_text())
+
+    def test_without_if_held_a_live_step_never_posted_stops(self):
+        self.book()
+        self.runbook([s for s in self.steps if s["id"] != "sh"])
+        st = self.state()
+        st["runbookSha256"] = self.sha()
+        self.write_state(st)
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.drop_tx(self.y, self.body("yd"))
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("rs: live step(s) yh were never posted through send-held", self.log_text())
+        self.assertEqual(self.state()["steps"]["yh"]["status"], "HELD")
+
+    def test_if_held_drops_the_held_lock_and_mines_the_dead_one_again(self):
+        self.book(rs_params={"live": ["yh"], "dead": ["yd"], "ifHeld": "again"}, sh_params={"requirePeers": 0, "requireMining": True},
+                  extra=[{"id": "y9", "chain": "yolo", "action": "split", "expect": "mined", "params": {"outputs": [{"value": 1000000000}]}}])
+        sha = self.state()["runbookSha256"]
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        held = self.state()["steps"]["yh"]
+        yd = self.body("yd")
+        self.drop_tx(self.y, yd)                                      # the alt branch won without either lock
+        self.assertEqual(self.drive("leave", "sh"), 0)                # the cut never held: the send-held is given up, never posted
+        self.assertEqual(self.state()["steps"]["sh"]["status"], "LEFT")
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # sh passed over; dropped; yd posted again (the same bytes)
+        st = self.state()
+        self.assertEqual(st["steps"]["yh"]["status"], "DROPPED")
+        self.assertEqual(self.y.sent_bodies[-1], yd)
+        for b in held["reservedByHold"]:
+            self.assertIn(b, st["reserved"])                          # not before the tip is past its accepted height
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        self.assertEqual(st["steps"]["rs"]["status"], "DONE")
+        self.assertEqual(st["steps"]["yd"]["status"], "SETTLED")
+        self.assertEqual(st["boxes"]["vault"], st["steps"]["yd"]["outputIds"][0])
+        self.assertTrue(any("| yh | lock DROPPED" in l for l in self.record_lines()))
+        self.assertTrue(any("| yd | reorg-settle rs: settled again" in l for l in self.record_lines()))
+        self.y.height = held["acceptedThroughHeight"] + 1
+        self.assertEqual(self.drive("run", "--upto", "y9"), 0)
+        for b in held["reservedByHold"]:
+            self.assertNotIn(b, self.state()["reserved"])
+        self.assertTrue(any("| sh | send-held LEFT (was NEW): the held bytes of yh were never posted" in l for l in self.record_lines()))
+        self.assertEqual(self.a.requests, [])                         # the dropped lock was never sent; the alt node never asked
+        self.assertEqual(self.state()["runbookSha256"], sha)
+
+
+class TestAgain(ReorgBase):
+    """reorg-settle's again steps: posted again while far from their last accepted height, built afresh at a higher fee
+    near it, and settled by whichever attempt lands."""
+
+    def book(self, margin=10, factor=None):
+        rs = {"live": ["yh"], "again": ["yp"], "rebuildMargin": margin}
+        if factor:
+            rs["rebuildFeeFactor"] = factor
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo", "hold": True}},
+                      {"id": "yp", "chain": "yolo", "action": "pause-set", "expect": "mined", "params": {"role": "pauseY", "until": "$tip+10"}},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1"}},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": rs}])
+        self.world()
+        self.approve(steps=("sh",), routes=self.routes())
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        self.old = self.body("yp")
+        self.drop_tx(self.y, self.old)                                # rolled back with the losing branch
+        self.y.apply(self.body("yh"))
+        return self.state()
+
+    def test_below_the_margin_the_same_bytes_are_posted_again(self):
+        st0 = self.book()
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertEqual(self.y.sent_bodies[-1], self.old)
+        self.assertIn("the same signed transaction %s posted again" % self.old["id"], self.log_text())
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        t = st["steps"]["yp"]
+        self.assertEqual(t["txId"], self.old["id"])
+        self.assertEqual(t["blockBefore"], st0["steps"]["yp"]["block"])
+        self.assertEqual(t["block"], self.y.included[self.old["id"]])
+        self.assertEqual(st["boxes"]["pauseY"], st0["boxes"]["pauseY"])
+        self.assertTrue(any("| yp | reorg-settle rs: settled again in block %d" % t["block"] in l for l in self.record_lines()))
+
+    def test_a_refused_post_again_is_logged_and_decides_nothing(self):
+        self.book()
+        self.y.post_hook = lambda path, body: (400, {"error": 400, "detail": "TEST refused"}) if path == "/transactions" else None
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertIn("posting %s again was refused" % self.old["id"], self.log_text())
+        self.assertEqual(self.state()["steps"]["yp"]["status"], "SETTLED")
+        self.assertEqual(self.state()["steps"].get("rs", {}).get("status", "NEW"), "NEW")
+
+    def test_in_the_pool_waits_and_spent_by_another_stops(self):
+        self.book()
+        self.y.mempool.add(self.old["id"])
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertIn("is in the main node's pool; waiting", self.log_text())
+        self.y.mempool.clear()
+        first = self.old["inputs"][0]["boxId"]
+        self.y.height += 1
+        self.y.spent[first] = "ee" * 32
+        self.y.included["ee" * 32] = self.y.height
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("rs: again step yp: its first input %s was spent by another transaction" % first, self.log_text())
+
+    def test_at_the_margin_it_is_built_afresh_at_twice_the_fee_and_the_new_one_lands(self):
+        st0 = self.book(margin=10)
+        self.y.height = st0["steps"]["yp"]["acceptedThroughHeight"] - 10
+        self.y.on_send = "drop"
+        rc = self.drive("run", "--upto", "rs")
+        self.assertEqual(rc, 3)
+        st = self.state()
+        t = st["steps"]["yp"]
+        self.assertEqual(t["status"], "NEW")
+        self.assertEqual([x["txId"] for x in t["attempts"]], [self.old["id"]])
+        self.assertEqual(t["rebuildFee"], 2 * 1000000)
+        self.assertEqual(st["boxes"]["pauseY"], self.old["inputs"][0]["boxId"])       # un-booked
+        self.assertEqual(st["outflow"]["yolo"], st0["outflow"]["yolo"] - st0["steps"]["yp"]["outflow"])
+        r = load_driver().Run(self.run_dir, writable=False)
+        self.assertEqual(r.planned(self.steps[1])[1], 2 * 1000000)                    # the plan's fee for this attempt
+        self.y.on_send = "mine"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)          # built afresh, sent, settled, booked; then rs decides
+        st = self.state()
+        t = st["steps"]["yp"]
+        new = self.y.sent_bodies[-1]
+        self.assertNotEqual(new["id"], self.old["id"])
+        self.assertEqual(new["inputs"][0]["boxId"], self.old["inputs"][0]["boxId"])
+        self.assertEqual(new["outputs"][-2], dict(new["outputs"][-2], ergoTree=FEE_TREE, value=2000000))
+        self.assertEqual((t["status"], t["txId"], t["landed"], t["notMined"], t["fee"]), ("SETTLED", new["id"], new["id"], [self.old["id"]], 2000000))
+        self.assertEqual(t["outflow"], 2000000)
+        held = st0["steps"]["yh"]["outflow"]                            # reorg-settle books the live lock too
+        lines = [l for l in self.record_lines() if l.startswith("RECORD | yp | pause-set |") or "| yp | pause-set |" in l]
+        self.assertTrue(any("landed %s; not mined: %s" % (new["id"], self.old["id"]) in l and "fee 2000000" in l for l in lines), lines)
+        st = self.state()
+        self.assertEqual(st["steps"]["rs"]["status"], "DONE")
+        self.assertEqual(st["outflow"]["yolo"], st0["outflow"]["yolo"] - st0["steps"]["yp"]["outflow"] + t["outflow"] + held)
+        self.assertEqual(st["steps"]["yp"]["blockBefore"], st0["steps"]["yp"]["block"])
+        self.assertEqual(st["boxes"]["pauseY"], t["outputIds"][0])
+
+    def test_the_old_attempt_landing_after_the_rebuild_settles_it_booked_once(self):
+        st0 = self.book(margin=10)
+        self.y.height = st0["steps"]["yp"]["acceptedThroughHeight"] - 10
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)          # put back
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)          # the new attempt is posted, not mined
+        st = self.state()
+        new_id = st["steps"]["yp"]["txId"]
+        self.assertEqual(st["steps"]["yp"]["status"], "SENT")
+        self.y.apply(self.old)                                          # the old one lands instead
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        t = st["steps"]["yp"]
+        self.assertEqual((t["status"], t["txId"], t["landed"], t["notMined"]), ("SETTLED", self.old["id"], self.old["id"], [new_id]))
+        self.assertEqual(t["fee"], 1000000)                             # the landed one's fee
+        self.assertEqual(t["outputIds"], st0["steps"]["yp"]["outputIds"])
+        self.assertEqual(st["boxes"]["pauseY"], st0["steps"]["yp"]["outputIds"][0])
+        self.assertEqual(st["outflow"]["yolo"], st0["outflow"]["yolo"] + st0["steps"]["yh"]["outflow"])   # the old one's, and the live lock's
+        self.assertEqual(st["steps"]["rs"]["status"], "DONE")
+        landed = [l for l in self.record_lines() if "| yp | pause-set |" in l and "landed" in l]
+        self.assertEqual(len(landed), 1)
+        self.assertIn("landed %s; not mined: %s" % (self.old["id"], new_id), landed[0])
+
+    def test_the_old_attempt_landing_before_the_rebuild_is_sent_settles_it(self):
+        st0 = self.book(margin=10)
+        self.y.height = st0["steps"]["yp"]["acceptedThroughHeight"] - 10
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)          # put back, nothing built yet
+        self.assertEqual(self.state()["steps"]["yp"]["status"], "NEW")
+        self.y.apply(self.old)
+        calls = len(self.stub_calls())
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        self.assertEqual(len(self.stub_calls()), calls)                 # never built again
+        st = self.state()
+        self.assertEqual((st["steps"]["yp"]["status"], st["steps"]["yp"]["landed"]), ("SETTLED", self.old["id"]))
+        self.assertEqual(st["outflow"]["yolo"], st0["outflow"]["yolo"] + st0["steps"]["yh"]["outflow"])
+        self.assertEqual(st["boxes"]["pauseY"], st0["steps"]["yp"]["outputIds"][0])
+
+    def test_the_rebuild_fee_factor_sets_the_new_attempts_fee(self):
+        st0 = self.book(margin=10, factor=3)
+        self.y.height = st0["steps"]["yp"]["acceptedThroughHeight"] - 10
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertEqual(self.state()["steps"]["yp"]["rebuildFee"], 3000000)
+        r = load_driver().Run(self.run_dir, writable=False)
+        self.assertEqual(r.planned(self.steps[1]), (0, 3000000, 0, 3000000))
+        self.assertEqual(r.fee_of("yolo", "yh"), 1000000)              # nothing else takes another fee
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        new = self.y.sent_bodies[-1]
+        self.assertEqual(new["outputs"][-2]["value"], 3000000)
+        self.assertEqual(self.state()["steps"]["yp"]["fee"], 3000000)
+
+    def test_unknown_answer_for_an_again_step_waits(self):
+        self.book()
+        self.y.get_hook = lambda path: (404, {"error": 404}) if path.startswith("/blockchain/box/byId/" + self.old["inputs"][0]["boxId"]) else None
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertEqual(self.posts(self.y), 1)                         # yp's first send and nothing more (yh only went to the alt node)
+        self.assertEqual(self.state()["steps"]["yp"]["status"], "SETTLED")
+
+    def test_a_step_with_no_earlier_attempt_keeps_its_fate_rules(self):
+        """A plain step whose first input is spent by another transaction is SUPERSEDED as before."""
+        self.runbook(self.steps[1:])
+        self.e.on_send = "supersede"
+        self.approve()
+        self.assertEqual(self.drive("run", "--upto", "e1"), 2)
+        self.assertEqual(self.state()["steps"]["e1"]["status"], "SUPERSEDED")
+
+
+class TestSavedHeaders(Base):
+    """save-headers on the YOLO node, both branches fed to the Ergo relay from the state, and the claim that must be
+    refused because its header is off the relay's best chain."""
+
+    def book(self, feeds, claim=None):
+        steps = [{"id": "ys1", "chain": "yolo", "action": "save-headers", "expect": "checked", "params": {"from": 991, "to": 995, "as": "lose"}},
+                 {"id": "ys2", "chain": "yolo", "action": "save-headers", "expect": "checked", "params": {"from": 991, "to": 997, "as": "win"}}]
+        for i, (name, extra) in enumerate(feeds):
+            steps.append({"id": "ef%d" % (i + 1), "chain": "ergo", "action": "relay-feed", "expect": "mined",
+                          "params": dict({"role": "relayE", "saved": name, "maxUpdates": 5, "batch": 2}, **extra)})
+        if claim is not None:
+            steps.append({"id": "ec", "chain": "ergo", "action": "claim", "expect": "refused", "params": dict({"n": 0, "proof": "pd", "payTree": "$payer.ergo", "offChain": True}, **claim)})
+        self.runbook(steps)
+        st = self.world()
+        st["relays"]["relayE"]["kind"] = "batch"
+        self.write_state(st)
+        self.approve(steps=tuple(s["id"] for s in steps if s["chain"] == "ergo"))
+        self.assertEqual(self.drive("run", "--upto", "ys1"), 0)
+        self.y.fork_at(991)
+        self.assertEqual(self.drive("run", "--upto", "ys2"), 0)
+
+    def relay(self):
+        return load_driver().Run(self.run_dir, writable=False).relay_view("relayE")
+
+    def test_save_headers_keeps_each_branch(self):
+        self.book([])
+        st = self.state()
+        lose, win = st["saved"]["lose"], st["saved"]["win"]
+        self.assertEqual([x[0] for x in lose["headers"]], list(range(991, 996)))
+        self.assertEqual(win["headers"][-1][1], self.y.header_at(997)["id"])
+        self.assertNotEqual(lose["headers"][0][1], win["headers"][0][1])
+        self.assertEqual(lose["parent"], win["parent"])
+        self.assertEqual(lose["parent"], self.y.header_at(990)["id"])
+        for a, b in zip(lose["headers"], lose["headers"][1:]):
+            self.assertEqual(DRV.parse_header(bytes.fromhex(b[2]))[0], a[1])
+        rc, out, _ = self.drive_err("status")
+        self.assertIn("saved lose: 5 yolo headers, heights 991 to 995", out)
+
+    def test_save_headers_under_a_name_with_other_content_stops(self):
+        self.book([])
+        steps = self.steps + [{"id": "ys3", "chain": "yolo", "action": "save-headers", "expect": "checked", "params": {"from": 991, "to": 995, "as": "lose"}},
+                              {"id": "ys4", "chain": "yolo", "action": "save-headers", "expect": "checked", "params": {"from": 991, "to": 997, "as": "win"}}]
+        self.runbook(steps)
+        st = self.state()
+        st["runbookSha256"] = self.sha()
+        self.write_state(st)
+        self.assertEqual(self.drive("run", "--upto", "ys3"), 2)
+        self.assertIn("ys3: saved headers lose already exist with other content", self.log_text())
+        st = self.state()
+        st["steps"]["ys3"] = {"status": "DONE"}
+        self.write_state(st)
+        self.assertEqual(self.drive("run", "--upto", "ys4"), 0)          # the same content again: fine
+
+    def test_save_headers_stops_when_the_chain_changes_while_read(self):
+        self.runbook([{"id": "ys1", "chain": "yolo", "action": "save-headers", "expect": "checked", "params": {"from": 991, "to": 995, "as": "lose"}}])
+        old = self.y.header_at(993)["id"]
+        self.y.fork_at(993)
+        self.y.header_at(995)
+        self.y.get_hook = lambda path: (200, [old]) if path == "/blocks/at/993" else None
+        self.assertEqual(self.drive("run", "--upto", "ys1"), 2)
+        self.assertIn("is not the child of %s" % old, self.log_text())
+        self.assertNotIn("saved", self.state())
+
+    def test_a_saved_feed_whose_tip_moves_then_one_whose_tip_moves_again(self):
+        self.book([("lose", {"expectTip": "moves"}), ("win", {"expectTip": "moves", "batch": 4})])
+        n = len(self.y.requests)
+        self.assertEqual(self.drive("run", "--upto", "ef2"), 0)
+        self.assertEqual(len(self.y.requests), n)                         # nothing read from the source node
+        st = self.state()
+        self.assertEqual(len(st["steps"]["ef1"]["subs"]), 3)
+        self.assertEqual(len(st["steps"]["ef2"]["subs"]), 2)
+        lose, win = [x[1] for x in st["saved"]["lose"]["headers"]], [x[1] for x in st["saved"]["win"]["headers"]]
+        self.assertEqual(st["relays"]["relayE"]["done"], lose + win)
+        hm, cum, tip = self.relay()
+        self.assertEqual(tip, win[-1])
+        with open(st["relays"]["relayE"]["headerFile"]) as f:
+            ids = {l.split()[1] for l in f if l.strip()}
+        self.assertTrue(set(lose + win) <= ids)
+
+    def test_a_saved_feed_whose_tip_stays(self):
+        self.book([("win", {"expectTip": "moves"}), ("lose", {"expectTip": "stays"})])
+        self.assertEqual(self.drive("run", "--upto", "ef2"), 0)
+        st = self.state()
+        win = [x[1] for x in st["saved"]["win"]["headers"]]
+        self.assertEqual(self.relay()[2], win[-1])
+        self.assertEqual(st["steps"]["ef2"]["status"], "DONE")
+
+    def test_an_expected_tip_that_cannot_hold_stops_before_any_send(self):
+        self.book([("win", {"expectTip": "moves"}), ("lose", {"expectTip": "moves"})])
+        self.assertEqual(self.drive("run", "--upto", "ef1"), 0)
+        sends = self.posts(self.e)
+        self.assertEqual(self.drive("run", "--upto", "ef2"), 2)
+        self.assertIn("ef2: expectTip moves cannot hold", self.log_text())
+        self.assertEqual(self.posts(self.e), sends)
+        self.assertEqual(self.state()["steps"].get("ef2", {}).get("subs", []), [])
+
+    def test_a_first_header_whose_parent_is_not_recorded_stops(self):
+        self.book([("lose", {"first": 2})])
+        self.assertEqual(self.drive("run", "--upto", "ef1"), 2)
+        self.assertIn("is not recorded by the relay relayE; nothing sent", self.log_text())
+        self.assertEqual(self.posts(self.e), 0)
+
+    def test_a_builder_note_unlike_the_drivers_records_stops(self):
+        self.book([("lose", {"expectTip": "moves"})])
+        self.set_ctl(wrongTipNote=True)
+        self.assertEqual(self.drive("run", "--upto", "ef1"), 2)
+        self.assertIn("ef1.1: the builder's spec does not say 'the tip moves to", self.log_text())
+        self.assertEqual(self.posts(self.e), 0)
+
+    def test_a_normal_feed_after_saved_feeds_has_no_fork(self):
+        self.book([("lose", {}), ("win", {})])
+        steps = self.steps + [{"id": "ef3", "chain": "ergo", "action": "relay-feed", "expect": "mined", "params": {"role": "relayE", "height": 998, "maxUpdates": 2}}]
+        self.runbook(steps)
+        st = self.state()
+        st["runbookSha256"] = self.sha()
+        self.write_state(st)
+        self.approve(steps=("ef1", "ef2", "ef3"))
+        self.assertEqual(self.drive("run", "--upto", "ef3"), 0)
+        self.assertEqual(self.relay()[2], self.y.header_at(998)["id"])
+
+    def claim_world(self, header_of, **claim):
+        self.book([("lose", {}), ("win", {})], claim=claim)
+        self.assertEqual(self.drive("run", "--upto", "ef2"), 0)
+        st = self.state()
+        hid = header_of(st)
+        st["proofs"]["pd"] = {"of": "vault", "boxId": st["boxes"]["vault"], "boxBytes": self.y.bytes[st["boxes"]["vault"]], "header": hid,
+                              "height": 993, "headerBytes": "", "proof": "ab", "records": [[blake(bytes.fromhex(self.etree)).hex(), 10 ** 9]]}
+        self.write_state(st)
+        pool = st["boxes"]["pool"]
+        self.e.policy = lambda tx: tx["inputs"][0]["boxId"] != pool
+        return st
+
+    def test_an_off_chain_claim_with_enough_work_is_refused_for_that_reason(self):
+        self.claim_world(lambda st: st["saved"]["lose"]["headers"][2][1], requireBuried=True, depth=4)
+        sends = self.posts(self.e)
+        self.assertEqual(self.drive("run", "--upto", "ec"), 0)
+        t = self.state()["steps"]["ec"]
+        self.assertEqual(t["status"], "REFUSED-OK")
+        self.assertTrue(t["offChain"])
+        self.assertEqual(self.posts(self.e), sends)
+        self.assertIn("buried", self.log_text())
+
+    def test_an_off_chain_claim_without_enough_work_waits(self):
+        self.claim_world(lambda st: st["saved"]["lose"]["headers"][2][1], requireBuried=True, depth=5)
+        calls = len(self.stub_calls())
+        checks = self.posts(self.e, "/transactions/check")
+        self.assertEqual(self.drive("run", "--upto", "ec"), 3)
+        self.assertIn("DEPTH 5 needs", self.log_text())
+        self.assertEqual(len(self.stub_calls()), calls)
+        self.assertEqual(self.posts(self.e, "/transactions/check"), checks)
+
+    def test_an_off_chain_claim_stops_when_the_header_is_on_the_best_chain_unrecorded_or_unnoted(self):
+        cases = (("on the best chain", lambda st: st["saved"]["win"]["headers"][2][1], {}, "is on the relay's best chain"),
+                 ("not recorded", lambda st: self.y.header_at(999)["id"], {}, "is not recorded by the relay relayE"),
+                 ("no note", lambda st: st["saved"]["lose"]["headers"][2][1], {"noOffNote": True}, "the builder's spec does not say"))
+        for name, of, ctl, words in cases:
+            with self.subTest(case=name):
+                self.fresh()
+                self.claim_world(of)
+                if ctl:
+                    self.set_ctl(**ctl)
+                checks = self.posts(self.e, "/transactions/check")
+                self.assertEqual(self.drive("run", "--upto", "ec"), 2)
+                self.assertIn("ec: ", self.log_text())
+                self.assertIn(words, self.log_text())
+                self.assertEqual(self.posts(self.e, "/transactions/check"), checks)
+
+
+class TestReorgRunbookAndPlan(ReorgBase):
+    def full(self):
+        return [{"id": "ys", "chain": "yolo", "action": "save-headers", "expect": "checked", "params": {"from": 991, "to": "tip", "max": 20, "as": "lose"}},
+                {"id": "ef", "chain": "ergo", "action": "relay-feed", "expect": "mined", "params": {"role": "relayE", "saved": "lose", "maxUpdates": 3, "expectTip": "moves"}},
+                {"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo", "hold": True}},
+                {"id": "yd", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo"}},
+                {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1", "requirePeers": 0, "requireMining": True}},
+                {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"live": ["yh"], "dead": ["yd"], "rebuildMargin": 5, "rebuildFeeFactor": 3}},
+                {"id": "ec", "chain": "ergo", "action": "claim", "expect": "refused", "params": {"n": 0, "proof": "pv", "payTree": "$payer.ergo", "offChain": True, "requireBuried": True, "depth": 3}}]
+
+    def test_the_plan_takes_every_new_action(self):
+        self.runbook(self.full())
+        self.world()
+        rc, out, _ = self.drive_err("plan")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.y.requests + self.e.requests + self.a.requests, [])
+        self.assertIn("requests to the yolo alt nodes", out)
+        self.assertIn("alt1 POST /transactions", out)
+        self.assertIn("alt1 GET /info", out)
+        r = load_driver().Run(self.run_dir, writable=False)
+        by = {s["id"]: r.request_plan(s) for s in r.runbook}
+        self.assertEqual(by["ys"]["yolo"]["GET /blocks/at/{height}"], 21)
+        self.assertNotIn("yolo", {k for k in by["ef"] if k != "ergo"})        # a saved feed reads nothing from the source
+        self.assertEqual(by["sh"]["alt"]["alt1 GET /info"], 3 + 2 * r.witness_rounds())     # chain check, tip, guards; per poll the tip and the guards before a rebroadcast
+        self.assertNotIn("POST /transactions", by["yh"]["yolo"])
+        self.assertIn("POST /transactions/check", by["yh"]["yolo"])
+        self.assertEqual(by["rs"]["yolo"]["GET /blockchain/box/byId/{id}"], 2)
+        for sid in ("ys", "sh", "rs"):
+            self.assertEqual(r.planned(r.step(sid)), (0, 0, 0, 0))
+        self.assertEqual(self.drive_err("status")[0], 0)
+
+    def test_an_approval_with_alt_keys_needs_the_alt_node_in_the_config(self):
+        self.runbook(self.full())
+        self.world()
+        self.approve(steps=("sh",), routes=self.routes())
+        r = self.driver().Run(self.run_dir)
+        self.assertIn("alt1 GET /info", r.load_approval()["routes"])
+        del self.cfg["chains"]["yolo"]["altNodes"]
+        self.write_cfg()
+        self.runbook([s for s in self.full() if s["id"] not in ("sh",)])
+        self.approve(steps=("ef",), routes=self.routes())
+        r = self.driver().Run(self.run_dir)
+        with self.assertRaises(Exception) as cm:
+            r.load_approval()
+        self.assertIn("is not a known route", str(cm.exception))
+
+    def test_the_runbook_check_refuses_bad_new_params(self):
+        def with_(sid, **p):
+            steps = [dict(s) for s in self.full()]
+            for s in steps:
+                if s["id"] == sid:
+                    s["params"] = dict(s["params"], **p)
+                    for k in [k for k, v in p.items() if v is None]:
+                        del s["params"][k]
+            return steps
+        cases = {"save-headers from 1": with_("ys", **{"from": 1}),
+                 "save-headers to below from": with_("ys", to=990),
+                 "save-headers as with a space": with_("ys", **{"as": "a b"}),
+                 "a saved feed of an unknown name": with_("ef", saved="nope"),
+                 "a saved feed with a height target too": with_("ef", height=999),
+                 "a saved feed without maxUpdates": with_("ef", maxUpdates=None),
+                 "expectTip sideways": with_("ef", expectTip="sideways"),
+                 "hold false": with_("yh", hold=False),
+                 "send-held of an unheld lock": with_("sh", step="yd"),
+                 "send-held to an unknown node": with_("sh", node="alt9"),
+                 "requirePeers negative": with_("sh", requirePeers=-1),
+                 "requireMining false": with_("sh", requireMining=False),
+                 "dead without live": with_("rs", live=[]),
+                 "a step named twice": with_("rs", again=["yd"]),
+                 "a live step that is not held": with_("rs", live=["yd"], dead=[]),
+                 "rebuildFeeFactor 1": with_("rs", rebuildFeeFactor=1),
+                 "ifHeld other": with_("rs", ifHeld="drop"),
+                 "an unknown reorg-settle key": with_("rs", later=1),
+                 "offChain on a mined claim": [dict(s, expect="mined") if s["id"] == "ec" else s for s in self.full()],
+                 "requireBuried without depth": with_("ec", depth=None)}
+        cases["send-held on ergo"] = [dict(s, chain="ergo") if s["id"] == "sh" else s for s in self.full()]
+        for name, steps in cases.items():
+            with self.subTest(case=name):
+                self.runbook(steps)
+                rc, _, err = self.drive_err("plan")
+                self.assertEqual(rc, 1, name)
+                self.assertIn("USAGE: runbook", err)
+        self.runbook(self.full())
+        self.assertEqual(self.drive_err("plan")[0], 0)
+
+    def test_bad_alt_nodes_in_the_config_are_refused(self):
+        for name, alts in (("a list", ["x"]), ("named GET", {"GET": self.a.url}), ("the yolo node again", {"b": self.y.url + "/"}),
+                           ("not http", {"b": "ftp://127.0.0.1:1"})):
+            with self.subTest(case=name):
+                self.cfg["chains"]["yolo"]["altNodes"] = alts
+                self.write_cfg()
+                self.assertEqual(self.drive_err("plan")[0], 1)
+        self.assertEqual(self.y.requests + self.a.requests, [])
+
+
+class TestPacing(ReorgBase):
+    """chains.<chain>.minGapSeconds: the starts of two requests to one node are at least that far apart, on a monotonic
+    clock; the clock and the sleep are replaced here, so nothing really sleeps."""
+
+    def paced(self, gap):
+        if gap is not None:
+            self.cfg["chains"]["yolo"]["minGapSeconds"] = gap
+            self.write_cfg()
+        d = self.driver()
+        now, naps = [100.0], []
+        d.Run.clock = lambda run: now[0]
+
+        def nap(run, seconds):
+            naps.append(seconds)
+            now[0] += seconds
+        d.Run.nap = nap
+        return d, now, naps
+
+    def test_two_requests_in_a_row_to_one_node_wait_the_gap(self):
+        d, now, naps = self.paced(5)
+        r = d.Run(self.run_dir)
+        r.identified.add("yolo")
+        r.request("yolo", "GET", "/info", sid="t")                    # the first request of a process waits one gap
+        self.assertEqual(naps, [5])
+        now[0] += 2
+        r.request("yolo", "GET", "/info", sid="t")
+        self.assertEqual(naps, [5, 3])
+        now[0] += 6
+        r.request("yolo", "GET", "/info", sid="t")                    # the gap has passed: no wait
+        self.assertEqual(naps, [5, 3])
+        self.assertEqual(len(self.y.requests), 3)
+
+    def test_the_main_node_and_an_alt_node_do_not_wait_on_each_other(self):
+        d, now, naps = self.paced(5)
+        self.approve(steps=("t",), routes=self.routes())
+        r = d.Run(self.run_dir)
+        r.identified |= {"yolo", "alt alt1"}
+        r.request("yolo", "GET", "/info", sid="t")
+        r.request("yolo", "GET", "/info", sid="t", node="alt1")
+        self.assertEqual(naps, [5, 5])                                # each node's first request waits its own one gap
+        r.request("yolo", "GET", "/info", sid="t", node="alt1")
+        r.request("yolo", "GET", "/info", sid="t")
+        self.assertEqual(naps, [5, 5, 5])                             # the alt node waited; the main node's gap had passed meanwhile
+        self.assertEqual((len(self.y.requests), len(self.a.requests)), (2, 2))
+
+    def test_the_witness_and_a_whole_run_are_paced(self):
+        d, now, naps = self.paced(1)
+        self.runbook(self.steps[:1])
+        self.assertEqual(self.drive("run", "--upto", "y1", d=d), 0)
+        self.assertTrue(naps)
+        self.assertEqual(len(naps), len(self.y.requests))             # every request started a gap after the one before (the first, a gap after the process began)
+
+    def test_no_gap_in_the_config_makes_no_sleep_call(self):
+        d, now, naps = self.paced(None)
+        self.runbook(self.steps[:1])
+        self.assertEqual(self.drive("run", "--upto", "y1", d=d), 0)
+        self.assertEqual(naps, [])
+
+    def test_a_bad_gap_is_refused(self):
+        for g in (-1, "5", True):
+            with self.subTest(gap=g):
+                self.cfg["chains"]["yolo"]["minGapSeconds"] = g
+                self.write_cfg()
+                self.assertEqual(self.drive_err("plan")[0], 1)
+
+    def test_each_process_waits_one_gap_before_its_first_request_to_a_node(self):
+        d, now, naps = self.paced(5)
+        for _ in range(2):                                            # two processes, one right after the other
+            r = d.Run(self.run_dir)
+            r.identified.add("yolo")
+            r.request("yolo", "GET", "/info", sid="t")
+        self.assertEqual(naps, [5, 5])
+
+
+# ---------------------------------------------------------------- the reorganisation steps: fates, leave, amend
+
+def stale_tx(m, txid, height=None):
+    """A get hook: the node's index still shows txid in a block that is not the node's block at that height."""
+    def hook(path):
+        if path.split("?")[0] == "/blockchain/transaction/byId/" + txid:
+            return 200, {"id": txid, "inclusionHeight": height if height is not None else m.included.get(txid, m.height), "blockId": "ab" * 32}
+        return None
+    return hook
+
+
+class HoldBase(ReorgBase):
+    LOCK = TestHoldAndReorg.LOCK
+    book = TestHoldAndReorg.book
+    to_rejoin = TestHoldAndReorg.to_rejoin
+
+
+class AgainBase(ReorgBase):
+    book = TestAgain.book
+
+
+class HeldBase(ReorgBase):
+    """yh held, yd sent on the main node (the branch that loses), sh posting yh through the alt node with both guards,
+    rs taking them with ifHeld "again"."""
+
+    def book(self, rs=None, sh=None, extra=()):
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo", "hold": True}},
+                      {"id": "yd", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 2000000000, "recipientTree": "$payer.ergo"}},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined",
+                       "params": dict({"step": "yh", "node": "alt1", "requirePeers": 0, "requireMining": True}, **(sh or {}))},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": rs or {"live": ["yh"], "dead": ["yd"], "ifHeld": "again"}}]
+                     + list(extra))
+        self.world()
+        self.approve(steps=("sh",), routes=self.routes())
+        self.a.info_hook = self.info_with(peersCount=0, isMining=True)
+
+
+class TestDryIfHeld(HeldBase):
+    def test_a_dry_reorg_settle_with_if_held_changes_nothing_and_send_held_still_works(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        st0, rec0 = self.state(), self.record_lines()
+        self.assertEqual(self.drive("dry", "rs"), 0)                  # a preview before send-held: yh is not posted yet
+        self.assertIn("dry rs: yh was never posted: it would be DROPPED", self.log_text())
+        st = self.state()
+        self.assertEqual(st["steps"], st0["steps"])
+        self.assertEqual(st["reserved"], st0["reserved"])
+        self.assertEqual(self.record_lines(), rec0)
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        self.assertEqual((self.posts(self.a), self.state()["steps"]["sh"]["status"]), (1, "DONE"))
+
+    def test_a_dry_step_releases_no_reserved_box(self):
+        self.book(extra=[{"id": "y9", "chain": "yolo", "action": "split", "expect": "mined", "params": {"outputs": [{"value": 1000000000}]}}])
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        held = self.state()["steps"]["yh"]
+        self.drop_tx(self.y, self.body("yd"))
+        self.assertEqual(self.drive("leave", "sh"), 0)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        self.y.height = held["acceptedThroughHeight"] + 1
+        st0 = self.state()
+        self.assertEqual(self.drive("dry", "y9"), 0)                  # past the accepted height, but a dry run frees nothing
+        self.assertEqual(self.state()["reserved"], st0["reserved"])
+        self.assertNotIn("released", self.state()["steps"]["yh"])
+
+
+class TestBestChainFates(HoldBase):
+    """A spend counts only when the spending transaction's block is the node's block at that height."""
+
+    def test_a_stale_index_decides_nothing_for_live_or_dead(self):
+        for case in ("live", "dead"):
+            with self.subTest(case=case):
+                self.fresh()
+                self.book()
+                self.to_rejoin()
+                st0 = self.state()
+                yh, yd = st0["steps"]["yh"], st0["steps"]["yd"]
+                if case == "live":
+                    self.y.get_hook = stale_tx(self.y, yh["txId"])
+                else:                                                 # the dead lock's own spend still shown, in its old block
+                    def hook(path, v0=yd["firstInput"], yd=yd):
+                        p = path.split("?")[0]
+                        if p == "/blockchain/box/byId/" + v0:
+                            return 200, {"boxId": v0, "spentTransactionId": yd["txId"]}
+                        return stale_tx(self.y, yd["txId"], yd["block"])(path)
+                    self.y.get_hook = hook
+                self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+                self.assertIn("which is not the yolo node's best chain there; taken as unknown", self.log_text())
+                self.assertNotIn("STOP |", self.log_text())
+                st = self.state()
+                for k in ("boxes", "records", "outflow", "reserved"):
+                    self.assertEqual(st[k], st0[k], k)
+                self.assertEqual((st["steps"]["yh"]["status"], st["steps"]["yd"]["status"]), ("HELD", "SETTLED"))
+                self.y.get_hook = None
+                self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+                self.assertEqual(self.state()["steps"]["yd"]["status"], "ROLLED-BACK")
+
+    def test_another_spender_not_yet_in_a_block_is_unknown_and_stops_only_once_it_is(self):
+        self.book()
+        self.to_rejoin(adopt=False)
+        v0 = self.state()["steps"]["yh"]["firstInput"]
+        self.y.spent[v0] = "ee" * 32                                  # spent by a third transaction the index has no block for yet
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertIn("rs: live step yh: first input %s spent by %s, not yet seen in a block; no decision" % (v0, "ee" * 32), self.log_text())
+        self.assertNotIn("STOP |", self.log_text())
+        self.y.height += 1
+        self.y.included["ee" * 32] = self.y.height
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("rs: live step yh: its first input %s was spent by another transaction" % v0, self.log_text())
+
+    def test_the_plan_counts_the_block_lookup_of_reorg_settle(self):
+        self.book()
+        r = load_driver().Run(self.run_dir, writable=False)
+        self.assertEqual(r.request_plan(r.step("rs"))["yolo"]["GET /blocks/at/{height}"], 2)
+
+
+class TestBestChainAgain(AgainBase):
+    def test_a_stale_index_decides_nothing_for_an_again_step(self):
+        st0 = self.book()
+        first, old = self.old["inputs"][0]["boxId"], self.old["id"]
+
+        def hook(path):
+            if path.split("?")[0] == "/blockchain/box/byId/" + first:
+                return 200, {"boxId": first, "spentTransactionId": old}
+            return stale_tx(self.y, old, st0["steps"]["yp"]["block"])(path)
+        self.y.get_hook = hook
+        n = len(self.y.sent_bodies)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertEqual(len(self.y.sent_bodies), n)                  # no decision at all: not settled again, not posted again
+        self.assertIn("taken as unknown", self.log_text())
+        self.assertEqual(self.state()["steps"].get("rs", {}).get("status", "NEW"), "NEW")
+        self.y.get_hook = None
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # the index agrees: unspent, posted again
+        self.assertEqual(self.y.sent_bodies[-1], self.old)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+
+    def test_a_stale_index_decides_nothing_for_an_earlier_attempt(self):
+        for sent in (False, True):
+            with self.subTest(rebuild_sent=sent):
+                self.fresh()
+                st0 = self.book(margin=10)
+                self.y.height = st0["steps"]["yp"]["acceptedThroughHeight"] - 10
+                self.assertEqual(self.drive("run", "--upto", "rs"), 3)    # put back
+                if sent:
+                    self.y.on_send = "drop"
+                    self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+                self.y.apply(self.old)
+                self.y.get_hook = stale_tx(self.y, self.old["id"])
+                calls, status = len(self.stub_calls()), self.state()["steps"]["yp"]["status"]
+                self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+                self.assertEqual(len(self.stub_calls()), calls)
+                self.assertEqual(self.state()["steps"]["yp"]["status"], status)
+                self.assertIn("which is not the node's best chain there; no decision", self.log_text())
+                self.y.get_hook = None
+                self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+                t = self.state()["steps"]["yp"]
+                self.assertEqual((t["status"], t["landed"]), ("SETTLED", self.old["id"]))
+
+
+class TestAgainWithoutHold(ReorgBase):
+    """reorg-settle with no held lock (again only, forkAfter): a release settled again, and the steps above the fork."""
+    REL = {"n": 0, "proof": "pp", "payTree": "$payer.yolo"}
+
+    def book(self, rs, before=()):
+        self.runbook(list(before) + [{"id": "yx", "chain": "yolo", "action": "release", "expect": "mined", "params": dict(self.REL)},
+                                     {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": rs},
+                                     {"id": "yx2", "chain": "yolo", "action": "release", "expect": "refused", "params": dict(self.REL)}])
+        self.world()
+
+    def test_an_unnamed_pause_set_settled_above_fork_after_stops(self):
+        self.book({"again": ["yx"], "forkAfter": 1000},
+                  before=[{"id": "yp", "chain": "yolo", "action": "pause-set", "expect": "mined", "params": {"role": "pauseY", "until": "$tip+10"}}])
+        self.assertEqual(self.drive("run", "--upto", "yx"), 0)
+        self.drop_tx(self.y, self.body("yx"))
+        self.drop_tx(self.y, self.body("yp"))
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("rs: yp settled on the main node in block 1001, after the last common block 1000, and is not named in dead or again", self.log_text())
+        self.assertEqual(self.state()["steps"].get("rs", {}).get("status", "NEW"), "NEW")
+
+    def test_an_unnamed_yolo_relay_update_settled_above_fork_after_stops(self):
+        self.book({"again": ["yx"], "forkAfter": 1000},
+                  before=[{"id": "f", "chain": "yolo", "action": "relay-feed", "expect": "mined", "params": {"role": "relayY", "height": 991, "maxUpdates": 2}}])
+        self.approve(steps=("f",))
+        self.assertEqual(self.drive("run", "--upto", "yx"), 0)
+        self.assertEqual(self.state()["steps"]["f"]["subs"], ["f.1"])
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("rs: f.1 settled on the main node in block 1001, after the last common block 1000", self.log_text())
+
+    def test_a_release_named_again_is_mined_again_with_the_same_bytes(self):
+        self.book({"again": ["yx"], "forkAfter": 1000})
+        pre = self.state()["outflow"]["yolo"]
+        self.assertEqual(self.drive("run", "--upto", "yx"), 0)
+        st0 = self.state()
+        t0, old = st0["steps"]["yx"], self.body("yx")
+        self.assertLess(t0["outflow"], 0)                             # paid back to the payer: the fee less the amount
+        self.drop_tx(self.y, old)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertEqual(self.y.sent_bodies[-1], old)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        t = st["steps"]["yx"]
+        self.assertEqual((t["status"], t["txId"], t["blockBefore"]), ("SETTLED", t0["txId"], t0["block"]))
+        self.assertEqual(st["records"]["vault"]["paid"], st0["records"]["vault"]["paid"])
+        self.assertEqual(len(st["records"]["vault"]["paid"]), 1)
+        self.assertEqual(st["boxes"]["vault"], t0["outputIds"][0])
+        self.assertEqual(st["outflow"]["yolo"], pre + t0["outflow"])
+        self.assertEqual(st["steps"]["rs"]["status"], "DONE")
+        self.y.check_accepts = False
+        self.assertEqual(self.drive("run", "--upto", "yx2"), 0)      # the second release of the record: refused
+        self.assertEqual(self.state()["steps"]["yx2"]["status"], "REFUSED-OK")
+
+    def test_a_release_named_again_is_rebuilt_at_the_margin_and_booked_once(self):
+        self.book({"again": ["yx"], "forkAfter": 1000, "rebuildMargin": 10})
+        pre = self.state()["outflow"]["yolo"]
+        self.assertEqual(self.drive("run", "--upto", "yx"), 0)
+        st0 = self.state()
+        t0 = st0["steps"]["yx"]
+        self.drop_tx(self.y, self.body("yx"))
+        self.y.height = t0["acceptedThroughHeight"] - 10
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # put back: un-booked
+        st1 = self.state()
+        self.assertEqual(st1["steps"]["yx"]["status"], "NEW")
+        self.assertEqual(st1["records"]["vault"]["paid"], [])
+        self.assertEqual(st1["boxes"]["vault"], t0["firstInput"])
+        self.assertNotIn("payment-yx", st1["boxes"])
+        self.assertEqual(st1["outflow"]["yolo"], pre)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)        # rebuilt at twice the fee, sent, settled, booked; rs decides
+        st = self.state()
+        t = st["steps"]["yx"]
+        self.assertEqual((t["status"], t["fee"], t["landed"], t["notMined"]), ("SETTLED", 2000000, t["txId"], [t0["txId"]]))
+        self.assertNotEqual(t["txId"], t0["txId"])
+        self.assertEqual(t["outflow"], t0["outflow"] + 1000000)
+        self.assertEqual(st["outflow"]["yolo"], pre + t["outflow"])
+        self.assertEqual(len(st["records"]["vault"]["paid"]), 1)
+        self.assertEqual((st["boxes"]["vault"], st["boxes"]["payment-yx"]), (t["outputIds"][0], t["outputIds"][1]))
+        self.assertEqual(st["steps"]["rs"]["status"], "DONE")
+        self.y.check_accepts = False
+        self.assertEqual(self.drive("run", "--upto", "yx2"), 0)
+
+    def test_a_release_named_again_settled_by_its_old_attempt_is_booked_once(self):
+        self.book({"again": ["yx"], "forkAfter": 1000, "rebuildMargin": 10})
+        pre = self.state()["outflow"]["yolo"]
+        self.assertEqual(self.drive("run", "--upto", "yx"), 0)
+        st0 = self.state()
+        t0, old = st0["steps"]["yx"], self.body("yx")
+        self.drop_tx(self.y, old)
+        self.y.height = t0["acceptedThroughHeight"] - 10
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # put back
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # the new attempt posted, not mined
+        new_id = self.state()["steps"]["yx"]["txId"]
+        self.y.apply(old)                                             # the old one lands instead
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        t = st["steps"]["yx"]
+        self.assertEqual((t["status"], t["txId"], t["landed"], t["notMined"]), ("SETTLED", old["id"], old["id"], [new_id]))
+        self.assertEqual((t["fee"], t["rebuildFee"], t["outputIds"]), (1000000, 1000000, t0["outputIds"]))
+        self.assertEqual(st["outflow"]["yolo"], pre + t0["outflow"])
+        self.assertEqual(len(st["records"]["vault"]["paid"]), 1)
+        self.assertEqual(st["boxes"]["vault"], t0["outputIds"][0])
+        with open(t["txFile"]) as f:
+            self.assertEqual(json.load(f)["txId"], old["id"])
+
+
+class TestLeave(HeldBase):
+    def test_leave_before_posting_gives_the_send_held_up_with_no_request(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.assertEqual(self.drive("leave", "sh"), 0)
+        self.assertEqual(self.state()["steps"]["sh"]["status"], "LEFT")
+        self.assertTrue(any("| sh | send-held LEFT (was NEW): the held bytes of yh were never posted" in l for l in self.record_lines()))
+        rc, out, _ = self.drive_err("witness", "sh")
+        self.assertEqual(rc, 2)
+        self.assertIn("LEFT", out)
+        self.assertIn("LEFT", self.drive_err("status")[1])
+        self.assertEqual(self.drive("leave", "sh"), 0)                # again: nothing changes
+        self.assertEqual(len([l for l in self.record_lines() if "| sh | send-held LEFT" in l]), 1)
+        self.assertEqual(self.a.requests, [])
+
+    def test_leave_after_posting_and_the_held_lock_landing_later_on_the_main_node(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.a.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "sh"), 3)        # posted, never mined on the alt node
+        self.assertEqual(self.state()["steps"]["sh"]["status"], "SENT")
+        self.assertEqual(self.drive("leave", "sh"), 0)
+        self.assertTrue(any("| sh | send-held LEFT (was SENT): the held bytes of yh were posted to the alt node alt1 (sentThrough)" in l
+                            for l in self.record_lines()))
+        n = len(self.a.requests)
+        self.drop_tx(self.y, self.body("yd"))
+        self.y.apply(self.body("yh"))                                 # the held lock lands on the main node after the rejoin
+        st0 = self.state()
+        yh, yd = st0["steps"]["yh"], st0["steps"]["yd"]
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        self.assertEqual(len(self.a.requests), n)                     # a run after LEFT asks the alt node nothing
+        st = self.state()
+        self.assertEqual((st["steps"]["yh"]["status"], st["steps"]["yd"]["status"]), ("SETTLED", "ROLLED-BACK"))
+        self.assertEqual(st["boxes"]["vault"], yh["outputIds"][0])
+        self.assertEqual(st["records"]["vault"]["locks"], [[blake(bytes.fromhex(self.etree)).hex(), 1000000000]])
+        self.assertEqual(st["outflow"]["yolo"], st0["outflow"]["yolo"] - yd["outflow"] + yh["outflow"])
+        for b in yh["reservedByHold"]:
+            self.assertNotIn(b, st["reserved"])
+
+    def test_leave_after_posting_and_the_dead_lock_landing_instead(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.a.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "sh"), 3)
+        self.assertEqual(self.drive("leave", "sh"), 0)
+        n = len(self.a.requests)
+        yd, held = self.body("yd"), self.state()["steps"]["yh"]
+        self.drop_tx(self.y, yd)                                      # rejoined; neither lock in the final chain yet
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # no decision; the dead lock is posted again meanwhile
+        self.assertIn("rs: held lock yh: its first input %s is unspent on the main node; no decision; the dead step yd is taken by the again rules meanwhile"
+                      % held["firstInput"], self.log_text())
+        self.assertEqual(self.y.sent_bodies[-1], yd)
+        self.assertEqual(self.state()["steps"]["yh"]["status"], "HELD")
+        st0 = self.state()
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)        # yd is in the chain: the held lock lost to it
+        st = self.state()
+        yh = st["steps"]["yh"]
+        self.assertEqual((yh["status"], yh["lostTo"], yh["lostToTx"]), ("DROPPED", "yd", yd["id"]))
+        for b in held["reservedByHold"]:
+            self.assertNotIn(b, st["reserved"])                      # freed at once: its first input is spent for good
+        self.assertEqual((st["steps"]["yd"]["status"], st["steps"]["yd"]["settledAgainIn"]), ("SETTLED", "rs"))
+        self.assertEqual(st["boxes"]["vault"], st["steps"]["yd"]["outputIds"][0])
+        self.assertEqual(st["records"]["vault"], st0["records"]["vault"])
+        self.assertEqual(st["outflow"]["yolo"], st0["outflow"]["yolo"])
+        self.assertEqual(st["steps"]["rs"]["dropped"], ["yh"])
+        lines = self.record_lines()
+        self.assertTrue(any("| yh | lock DROPPED: lost to yd" in l for l in lines))
+        self.assertTrue(any("| yd | reorg-settle rs: settled again" in l for l in lines))
+        self.assertEqual(len(self.a.requests), n)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)        # DONE stays DONE
+
+    def test_leave_is_refused_without_a_later_if_held_reorg_settle_or_once_done(self):
+        self.book(rs={"live": ["yh"], "dead": ["yd"]})
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        rc, _, err = self.drive_err("leave", "sh")
+        self.assertEqual(rc, 1)
+        self.assertIn("no reorg-settle after sh names yh live with ifHeld", err)
+        self.assertNotIn("sh", self.state()["steps"])
+        self.fresh()
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        rc, _, err = self.drive_err("leave", "sh")
+        self.assertEqual(rc, 1)
+        self.assertIn("is DONE", err)
+        self.assertEqual(self.state()["steps"]["sh"]["status"], "DONE")
+
+    def test_a_send_held_past_its_accepted_height_is_left_and_the_run_goes_on(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.a.height = self.state()["steps"]["yh"]["acceptedThroughHeight"]
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        self.assertEqual((st["steps"]["sh"]["status"], st["steps"]["yh"]["status"], st["steps"]["rs"]["status"]), ("LEFT", "DROPPED", "DONE"))
+        self.assertEqual((self.posts(self.a), self.posts(self.a, "/transactions/check")), (0, 0))
+        self.assertTrue(any("| sh | send-held LEFT: yh can no longer be accepted" in l for l in self.record_lines()))
+
+    def test_a_failed_guard_stops_and_leave_is_the_way_out(self):
+        self.book()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.a.info_hook = self.info_with(peersCount=3, isMining=True)  # the cut did not hold
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)
+        self.assertEqual(self.posts(self.a), 0)
+        self.assertEqual(self.state()["steps"]["sh"]["status"], "NEW")
+        self.drop_tx(self.y, self.body("yd"))
+        self.assertEqual(self.drive("leave", "sh"), 0)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # dropped; yd posted again
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        self.assertEqual(self.state()["steps"]["yh"]["status"], "DROPPED")
+        self.assertEqual(self.posts(self.a), 0)
+
+
+class TestGuardEveryPost(ReorgBase):
+    """requirePeers / requireMining read from the alt node right before every post of the held bytes."""
+
+    def book(self, routes=None):
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo", "hold": True}},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1", "requirePeers": 0, "requireMining": True}}])
+        self.world()
+        self.approve(steps=("sh",), routes=routes or self.routes())
+        self.assertEqual(self.drive("run", "--upto", "yh"), 0)
+        self.peers = {"n": 0}
+
+        def info(m):
+            return 200, {"fullHeight": m.height, "bestFullHeaderId": m.header_at(m.height)["id"], "genesisBlockId": m.genesis,
+                         "parameters": {"blockVersion": 4}, "peersCount": self.peers["n"], "isMining": True}
+        self.a.info_hook = info
+
+    def test_a_rebroadcast_reads_the_guards_again(self):
+        self.book()
+        self.a.on_send = "drop"                                       # accepted, then gone from the alt node's pool
+        orig = self.a.post
+
+        def post(path, body):
+            r = orig(path, body)
+            if path == "/transactions":
+                self.peers["n"] = 5                                   # the node is now connected to the network
+            return r
+        self.a.post = post
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)
+        self.assertEqual(len(self.a.sent_bodies), 1)
+        self.assertIn("sh: the alt node alt1 reports peersCount 5, not the required 0; not sent", self.log_text())
+
+    def test_witness_reads_the_guards_before_a_rebroadcast(self):
+        self.book()
+        self.a.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "sh"), 3)
+        n = len(self.a.sent_bodies)
+        self.peers["n"] = 5
+        self.assertEqual(self.drive("witness", "sh"), 2)
+        self.assertEqual(len(self.a.sent_bodies), n)
+
+    def test_a_post_resumed_after_a_crash_reads_the_guards_again(self):
+        self.book()
+        self.a.raw_hook = lambda m, p: (500, {"Content-Type": "application/json", "Content-Length": "13"}, b'{"error":500}') if (m, p) == ("POST", "/transactions") else None
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)        # saved as SENDING, the post did not complete
+        self.assertEqual(self.state()["steps"]["sh"]["status"], "SENDING")
+        self.a.raw_hook = None
+        self.peers["n"] = 5
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)
+        self.assertEqual(self.a.sent_bodies, [])
+        self.assertIn("reports peersCount 5", self.log_text())
+
+    def test_the_guard_info_is_read_fresh_right_before_the_post(self):
+        self.book()
+        calls = {"n": 0}
+
+        def info(m):
+            calls["n"] += 1                                           # the chain check, the tip, then the guards
+            return 200, {"fullHeight": m.height, "bestFullHeaderId": m.header_at(m.height)["id"], "genesisBlockId": m.genesis,
+                         "parameters": {"blockVersion": 4}, "peersCount": 0 if calls["n"] < 3 else 1, "isMining": True}
+        self.a.info_hook = info
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)
+        self.assertEqual((calls["n"], self.posts(self.a)), (3, 0))
+
+    def test_a_missing_peers_count_stops(self):
+        self.book()
+        self.a.info_hook = self.info_with(isMining=True)
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)
+        self.assertEqual(self.posts(self.a), 0)
+        self.assertIn("reports peersCount None", self.log_text())
+
+    def test_the_approval_peek_counts_the_guard_info(self):
+        r = self.routes()
+        r["alt1 GET /info"] = 3                                       # the chain check, the tip and the guards: none left for the witness
+        self.book(routes=r)
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)
+        self.assertIn("no approved request left on alt1 GET /info; not sent", self.log_text())
+        self.assertEqual((self.posts(self.a), self.state()["steps"].get("sh", {}).get("status", "NEW")), (0, "NEW"))
+
+
+class TestAttempts(AgainBase):
+    """A step put back and built afresh: its earlier attempts keep their bytes, their payer boxes and their claim to
+    settle it."""
+
+    def put_back(self, margin=10):
+        st0 = self.book(margin=margin)
+        self.y.height = st0["steps"]["yp"]["acceptedThroughHeight"] - margin
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        return st0
+
+    def test_an_expired_rebuild_settles_when_its_old_attempt_lands(self):
+        st0 = self.put_back()
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.y.height = self.state()["steps"]["yp"]["acceptedThroughHeight"] + 1
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertEqual(self.state()["steps"]["yp"]["status"], "EXPIRED")
+        self.y.apply(self.old)                                        # the earlier attempt lands after all
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        st = self.state()
+        t = st["steps"]["yp"]
+        self.assertEqual((t["status"], t["landed"], t["booked"]), ("SETTLED", self.old["id"], True))
+        self.assertEqual(st["boxes"]["pauseY"], st0["steps"]["yp"]["outputIds"][0])
+        self.assertEqual(st["outflow"]["yolo"], st0["outflow"]["yolo"] + st0["steps"]["yh"]["outflow"])
+        self.assertEqual(self.drive("witness", "yp"), 0)
+
+    def test_expired_only_past_the_last_accepted_height_of_every_attempt(self):
+        st0 = self.put_back()
+        old_bound = st0["steps"]["yp"]["acceptedThroughHeight"]
+        self.set_ctl(through=1)                                       # the new attempt can be accepted for one block only
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        new_bound = self.state()["steps"]["yp"]["acceptedThroughHeight"]
+        self.assertLess(new_bound, old_bound)
+        self.y.height = new_bound + 1                                 # past the new attempt's height, not the old one's
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertEqual(self.state()["steps"]["yp"]["status"], "SENT")
+        self.y.height = old_bound + 1
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertEqual(self.state()["steps"]["yp"]["status"], "EXPIRED")
+
+    def test_a_rebuild_keeps_the_old_signed_bytes_under_their_own_name(self):
+        self.put_back()
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        t = self.state()["steps"]["yp"]
+        att = t["attempts"][0]
+        self.assertNotEqual(att["txFile"], t["txFile"])
+        with open(att["txFile"]) as f:
+            self.assertEqual(json.load(f)["txId"], self.old["id"])
+        with open(t["txFile"]) as f:
+            self.assertEqual(json.load(f)["txId"], t["txId"])
+        self.y.apply(self.old)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        t = self.state()["steps"]["yp"]
+        self.assertEqual(t["txId"], self.old["id"])
+        with open(t["txFile"]) as f:
+            self.assertEqual(json.load(f)["txId"], t["txId"])        # the landed attempt's own bytes
+
+    def test_a_second_reorganisation_posts_the_landed_attempts_own_bytes(self):
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo", "hold": True}},
+                      {"id": "yp", "chain": "yolo", "action": "pause-set", "expect": "mined", "params": {"role": "pauseY", "until": "$tip+10"}},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1"}},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"live": ["yh"], "again": ["yp"], "rebuildMargin": 10}},
+                      {"id": "rs2", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"again": ["yp"], "rebuildMargin": 0, "forkAfter": 1010}}])
+        self.world()
+        self.approve(steps=("sh",), routes=self.routes())
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        self.old = self.body("yp")
+        self.drop_tx(self.y, self.old)
+        self.y.apply(self.body("yh"))
+        self.y.height = self.state()["steps"]["yp"]["acceptedThroughHeight"] - 10
+        self.assertEqual(self.y.height, 1010)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.y.apply(self.old)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        self.drop_tx(self.y, self.old)                                # a second reorganisation rolls the landed attempt back
+        n = len(self.y.sent_bodies)
+        self.assertEqual(self.drive("run", "--upto", "rs2"), 3)
+        st = self.state()
+        self.assertEqual([b["id"] for b in self.y.sent_bodies[n:]], [st["steps"]["yp"]["txId"]])
+        self.assertEqual(st["steps"]["yp"]["txId"], self.old["id"])
+
+    def test_saved_bytes_that_are_not_the_steps_transaction_are_never_posted_again(self):
+        self.book()
+        with open(os.path.join(self.run_dir, "tx", "yh.json")) as f:
+            other = f.read()
+        with open(os.path.join(self.run_dir, "tx", "yp.json"), "w") as f:
+            f.write(other)
+        n = len(self.y.sent_bodies)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("yp: the saved signed bytes are not its transaction %s; not posted again" % self.old["id"], self.log_text())
+        self.assertEqual(len(self.y.sent_bodies), n)
+
+    def test_put_back_waits_for_the_first_input_in_the_utxo_set_but_not_for_the_pool(self):
+        st0 = self.book(margin=10)
+        first = self.old["inputs"][0]["boxId"]
+        self.y.height = st0["steps"]["yp"]["acceptedThroughHeight"] - 10
+        self.y.get_hook = lambda path: (404, {"error": 404}) if path.split("?")[0] == "/utxo/byId/" + first else None
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        t = self.state()["steps"]["yp"]
+        self.assertEqual((t["status"], t.get("attempts")), ("SETTLED", None))
+        self.assertIn("is not in the main node's UTXO set; no decision", self.log_text())
+        self.y.get_hook = None
+        self.y.mempool.add(self.old["id"])                            # the old one still in the pool: the new one is meant to replace it
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        t = self.state()["steps"]["yp"]
+        self.assertEqual((t["status"], [x["txId"] for x in t["attempts"]]), ("NEW", [self.old["id"]]))
+
+    def test_an_old_attempts_payer_boxes_stay_reserved_until_the_step_settles(self):
+        self.put_back()
+        att = self.state()["steps"]["yp"]["attempts"][0]
+        payer_ins = [i["boxId"] for i in self.old["inputs"][1:]]
+        self.assertTrue(payer_ins)
+        self.assertEqual(att["reservedByAttempt"], payer_ins)
+        for b in payer_ins:
+            self.assertIn(b, self.state()["reserved"])
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        new = self.y.sent_bodies[-1]
+        self.assertNotEqual(new["id"], self.old["id"])
+        self.assertFalse(set(payer_ins) & {i["boxId"] for i in new["inputs"]})
+        for b in payer_ins:
+            self.assertNotIn(b, self.state()["reserved"])            # the step settled: freed
+
+    def test_settled_by_its_old_attempt_the_plan_shows_the_old_fee(self):
+        self.put_back()
+        self.assertEqual(load_driver().Run(self.run_dir, writable=False).planned(self.steps[1])[1], 2000000)
+        self.y.apply(self.old)
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+        t = self.state()["steps"]["yp"]
+        self.assertEqual((t["fee"], t["rebuildFee"]), (1000000, 1000000))
+        self.assertEqual(load_driver().Run(self.run_dir, writable=False).planned(self.steps[1])[1], 1000000)
+
+    def test_a_second_put_back_keeps_both_earlier_attempts(self):
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo", "hold": True}},
+                      {"id": "yp", "chain": "yolo", "action": "pause-set", "expect": "mined", "params": {"role": "pauseY", "until": "$tip+10"}},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1"}},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"live": ["yh"], "again": ["yp"], "rebuildMargin": 10}},
+                      {"id": "rs2", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"again": ["yp"], "rebuildMargin": 10, "forkAfter": 1010}}])
+        self.world()
+        for k in range(3):
+            self.y.add_box("more %d" % k, 10 ** 10)
+        self.approve(steps=("sh",), routes=self.routes())
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        self.old = self.body("yp")
+        self.drop_tx(self.y, self.old)
+        self.y.apply(self.body("yh"))
+        self.y.height = self.state()["steps"]["yp"]["acceptedThroughHeight"] - 10
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # put back once
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)        # the second attempt lands
+        second = self.state()["steps"]["yp"]
+        self.drop_tx(self.y, self.body("yp"))                         # and is rolled back in turn
+        self.y.height = second["acceptedThroughHeight"] - 10
+        self.assertEqual(self.drive("run", "--upto", "rs2"), 3)       # put back again
+        t = self.state()["steps"]["yp"]
+        self.assertEqual([x["txId"] for x in t["attempts"]], [self.old["id"], second["txId"]])
+        self.assertEqual(t["rebuildFee"], 4000000)                    # the landed attempt's fee times the factor
+        for x in t["attempts"]:
+            with open(x["txFile"]) as f:
+                self.assertEqual(json.load(f)["txId"], x["txId"])
+
+    def test_settle_by_attempt_and_put_back_stop_off_yolo(self):
+        self.book()
+        d = self.driver()
+        r = d.Run(self.run_dir)
+        r.state["steps"]["yp"]["chain"] = "ergo"
+        led = os.path.join(self.run_dir, "ledger-ergo.log")
+        before = open(led).read() if os.path.exists(led) else None
+        with self.assertRaises(d.Stop):
+            r.put_back("rs", "yp", 2)
+        with self.assertRaises(d.Stop):
+            r.settle_by_attempt("ergo", "yp", dict(r.state["steps"]["yp"], outflow=-5), {"inclusionHeight": 1001, "blockId": "ab" * 32}, 0)
+        self.assertEqual(open(led).read() if os.path.exists(led) else None, before)
+        self.assertEqual(self.state()["steps"]["yp"]["chain"], "yolo")
+
+
+class TestReorgChecks(ReorgBase):
+    """The runbook check of the reorganisation steps."""
+
+    def base(self):
+        return [{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo", "hold": True}},
+                {"id": "yd", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 1000000000, "recipientTree": "$payer.ergo"}},
+                {"id": "yd2", "chain": "yolo", "action": "lock", "expect": "mined", "params": {"amount": 7, "recipientTree": "$payer.ergo"}},
+                {"id": "yx", "chain": "yolo", "action": "release", "expect": "mined", "params": {"n": 0, "proof": "pp", "payTree": "$payer.yolo"}},
+                {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1", "requirePeers": 0, "requireMining": True}}]
+
+    def rs(self, **p):
+        return {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": p}
+
+    def test_bad_reorg_runbooks_are_refused_and_good_ones_pass(self):
+        unguarded = [dict(s, params={"step": "yh", "node": "alt1"}) if s["id"] == "sh" else s for s in self.base()]
+        no_mining = [dict(s, params={"step": "yh", "node": "alt1", "requirePeers": 0}) if s["id"] == "sh" else s for s in self.base()]
+        bad = {"an unguarded send-held of a lock taken with ifHeld": unguarded + [self.rs(live=["yh"], dead=["yd"], ifHeld="again")],
+               "a send-held without requireMining, with ifHeld": no_mining + [self.rs(live=["yh"], dead=["yd"], ifHeld="again")],
+               "a send-held after its ifHeld reorg-settle": [s for s in self.base() if s["id"] != "sh"] + [self.rs(live=["yh"], dead=["yd"], ifHeld="again")]
+               + [s for s in self.base() if s["id"] == "sh"],
+               "two dead steps": self.base() + [self.rs(live=["yh"], dead=["yd", "yd2"])],
+               "rebuildFeeFactor 11": self.base() + [self.rs(live=["yh"], again=["yd"], rebuildFeeFactor=11)],
+               "no live and no forkAfter": self.base() + [self.rs(again=["yx"])],
+               "forkAfter as text": self.base() + [self.rs(again=["yx"], forkAfter="1000")],
+               "forkAfter negative": self.base() + [self.rs(again=["yx"], forkAfter=-1)],
+               "a held lock named again": self.base() + [self.rs(again=["yh"], forkAfter=1000)]}
+        for name, steps in bad.items():
+            with self.subTest(case=name):
+                self.runbook(steps)
+                rc, _, err = self.drive_err("plan")
+                self.assertEqual(rc, 1, name)
+                self.assertIn("USAGE: runbook", err)
+        good = {"a release named again with forkAfter": self.base() + [self.rs(again=["yx"], forkAfter=1000)],
+                "a lock named again": self.base() + [self.rs(live=["yh"], again=["yd"], rebuildFeeFactor=10)],
+                "ifHeld with a guarded send-held before it": self.base() + [self.rs(live=["yh"], dead=["yd"], ifHeld="again", forkAfter=999)],
+                "an unguarded send-held without ifHeld": unguarded + [self.rs(live=["yh"], dead=["yd"])]}
+        self.world()
+        for name, steps in good.items():
+            with self.subTest(case=name):
+                self.runbook(steps)
+                rc, out, err = self.drive_err("plan")
+                self.assertEqual(rc, 0, err)
+
+
+class TestTipNoteTerminator(Base):
+    book = TestSavedHeaders.book
+
+    def test_a_builder_note_that_only_starts_like_the_drivers_stops(self):
+        for expect in ("stays", "moves"):
+            with self.subTest(expectTip=expect):
+                self.fresh()
+                self.book([("win", {"expectTip": "moves"}), ("lose", {"expectTip": "stays"})] if expect == "stays" else [("lose", {"expectTip": "moves"})])
+                last = "ef2" if expect == "stays" else "ef1"
+                if expect == "stays":
+                    self.assertEqual(self.drive("run", "--upto", "ef1"), 0)
+                self.set_ctl(tipNoteSuffix="0")                       # "... at 9950; ..." where the driver says "... at 995;"
+                sends = self.posts(self.e)
+                self.assertEqual(self.drive("run", "--upto", last), 2)
+                self.assertIn("the builder's spec does not say 'the tip %s" % expect, self.log_text())
+                self.assertEqual(self.posts(self.e), sends)
+
+
+class TestAmend(Base):
+    """amend --from <the old runbook>: steps appended to a run's runbook, the Ergo chain going on under the new one."""
+
+    def setup_run(self, upto="e1"):
+        self.approve(steps=("e1",))
+        self.assertEqual(self.drive("run", "--upto", upto), 0)
+        self.old_path = os.path.join(self.tmp, "old-runbook.json")
+        shutil.copy(os.path.join(self.run_dir, "runbook.json"), self.old_path)
+        self.old_sha = self.sha()
+        self.more = [{"id": "y2", "chain": "yolo", "action": "split", "expect": "mined", "params": {"outputs": [{"value": 1000000000}]}},
+                     {"id": "e2", "chain": "ergo", "action": "split", "expect": "mined", "params": {"outputs": [{"value": 20000000}]}}]
+
+    def amend(self, steps, approve=True):
+        self.runbook(steps)
+        if approve:
+            self.approve(steps=("e1", "e2"))
+        return self.drive_err("amend", "--from", self.old_path)
+
+    def test_an_amend_lets_the_ergo_chain_go_on_and_without_it_the_stop_stays(self):
+        self.setup_run()
+        self.runbook(self.steps + self.more)
+        self.approve(steps=("e1", "e2"))
+        self.assertEqual(self.drive("run", "--upto", "e2"), 2)        # without amend: the existing stop
+        self.assertIn("the runbook changed since the run began", self.log_text())
+        rc, _, err = self.drive_err("amend", "--from", self.old_path)
+        self.assertEqual(rc, 0, err)
+        st = self.state()
+        self.assertEqual((st["runbookSha256"], st["runbookHistory"]), (self.sha(), [self.old_sha]))
+        self.assertTrue(any(l.startswith("RECORD | amend | runbook sha256 %s -> %s" % (self.old_sha, self.sha())) for l in open(os.path.join(self.run_dir, "record.txt"))))
+        self.assertEqual(self.drive("run", "--upto", "e2"), 0)
+        self.assertEqual(self.state()["steps"]["e2"]["status"], "SETTLED")
+        self.assertIn("runbook amended", self.drive_err("status")[1])
+
+    def test_an_amend_is_refused_unless_the_old_steps_lead_unchanged_and_finished(self):
+        cases = {"an old step changed": lambda old: [dict(old[0], params={"outputs": [{"value": 1, "as": "mintA"}]})] + old[1:] + self.more,
+                 "an old step missing": lambda old: old[:1] + self.more,
+                 "old steps reordered": lambda old: old[::-1] + self.more}
+        for name, make in cases.items():
+            with self.subTest(case=name):
+                self.fresh()
+                self.setup_run()
+                rc, _, err = self.amend(make(self.steps))
+                self.assertEqual(rc, 1, name)
+                self.assertIn("does not start with the old runbook's steps", err)
+                self.assertEqual(self.state()["runbookSha256"], self.old_sha)
+        self.fresh()
+        self.setup_run(upto="y1")                                     # e1 not run: not finished
+        rc, _, err = self.amend(self.steps + self.more)
+        self.assertEqual(rc, 1)
+        self.assertIn("step e1 of the old runbook is NEW", err)
+        self.assertEqual(self.state()["runbookSha256"], self.old_sha)
+
+    def test_an_amend_is_refused_with_the_old_approval_or_another_old_file(self):
+        self.setup_run()
+        old_approval = self.approval(steps=("e1", "e2"))
+        rc, _, err = self.amend(self.steps + self.more, approve=False)    # approved.json still names the old runbook
+        self.assertEqual(rc, 1)
+        self.assertIn("approved.json must carry", err)
+        self.assertEqual(old_approval["runbookSha256"], self.old_sha)
+        self.approve(steps=("e1", "e2"))
+        with open(self.old_path, "a") as f:
+            f.write(" ")
+        rc, _, err = self.drive_err("amend", "--from", self.old_path)
+        self.assertEqual(rc, 1)
+        self.assertIn("the run began with", err)
+        st = self.state()
+        self.assertEqual(st["runbookSha256"], self.old_sha)
+        self.assertNotIn("runbookHistory", st)
+
+
+class TestConfirmations(ReorgBase):
+    """yolo confirmations 2: a spender in the tip block decides nothing; one more block decides."""
+    LOCK = TestHoldAndReorg.LOCK
+    book_hold = TestHoldAndReorg.book
+    to_rejoin = TestHoldAndReorg.to_rejoin
+    book_again = TestAgain.book
+
+    def conf2(self):
+        self.cfg["chains"]["yolo"]["confirmations"] = 2
+        self.write_cfg()
+        self.approve(steps=("sh",), routes=self.routes())
+
+    def test_live_and_dead_wait_for_their_confirmations(self):
+        self.book_hold()
+        self.to_rejoin()
+        self.conf2()
+        st0 = self.state()
+        yh, yd = st0["steps"]["yh"], st0["steps"]["yd"]
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertIn("rs: dead step yd: first input %s spent by %s, 1 of 2 confirmations; no decision" % (yd["firstInput"], yh["txId"]), self.log_text())
+        self.assertIn("rs: live step yh: in the main node's chain, 1 of 2 confirmations; no decision", self.log_text())
+        st = self.state()
+        for k in ("boxes", "records", "outflow", "reserved"):
+            self.assertEqual(st[k], st0[k], k)
+        self.y.height += 1
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+
+    def test_an_again_step_waits_for_its_confirmations(self):
+        self.book_again()
+        self.conf2()
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)        # posted again, mined in the tip block
+        st0 = self.state()
+        self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+        self.assertIn("rs: again step yp: in the main node's chain, 1 of 2 confirmations; no decision", self.log_text())
+        st = self.state()
+        self.assertEqual((st["steps"]["yp"], st["outflow"], st["boxes"]), (st0["steps"]["yp"], st0["outflow"], st0["boxes"]))
+        self.y.height += 1
+        self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+
+    def test_an_earlier_attempt_waits_for_its_confirmations(self):
+        for sent in (False, True):
+            with self.subTest(rebuild_sent=sent):
+                self.fresh()
+                st0 = self.book_again(margin=10)
+                self.y.height = st0["steps"]["yp"]["acceptedThroughHeight"] - 10
+                self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+                if sent:
+                    self.y.on_send = "drop"
+                    self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+                self.conf2()
+                self.y.apply(self.old)
+                before = self.state()["steps"]["yp"]
+                self.assertEqual(self.drive("run", "--upto", "rs"), 3)
+                self.assertEqual(self.state()["steps"]["yp"], before)
+                self.assertIn("first input spent by its earlier attempt %s, 1 of 2 confirmations; watching" % self.old["id"] if sent
+                              else "yp: its earlier attempt %s is in block" % self.old["id"], self.log_text())
+                self.y.height += 1
+                self.assertEqual(self.drive("run", "--upto", "rs"), 0)
+                self.assertEqual(self.state()["steps"]["yp"]["landed"], self.old["id"])
+
+
+class TestReorgEdges(ReorgBase):
+    LOCK = TestHoldAndReorg.LOCK
+    book_hold = TestHoldAndReorg.book
+
+    def test_a_pause_set_settled_after_the_hold_and_not_named_stops(self):
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": dict(self.LOCK, hold=True)},
+                      {"id": "yp", "chain": "yolo", "action": "pause-set", "expect": "mined", "params": {"role": "pauseY", "until": "$tip+10"}},
+                      {"id": "yd", "chain": "yolo", "action": "lock", "expect": "mined", "params": dict(self.LOCK)},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1"}},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"live": ["yh"], "dead": ["yd"]}}])
+        self.world()
+        self.approve(steps=("sh",), routes=self.routes())
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        self.drop_tx(self.y, self.body("yd"))
+        self.y.apply(self.body("yh"))
+        st = self.state()
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("rs: yp settled on the main node in block %d, after the hold at %d, and is not named in dead or again"
+                      % (st["steps"]["yp"]["block"], st["steps"]["yh"]["heldAt"]), self.log_text())
+
+    def test_an_alt_node_on_another_chain_is_never_posted_to(self):
+        self.book_hold()
+        self.assertEqual(self.drive("run", "--upto", "yd"), 0)
+        self.a.genesis = blake(b"TEST another chain").hex()
+        self.assertEqual(self.drive("run", "--upto", "sh"), 2)
+        self.assertIn("the wrong chain", self.log_text())
+        self.assertEqual((self.posts(self.a), self.posts(self.a, "/transactions/check")), (0, 0))
+
+    def test_a_hold_built_against_another_box_than_the_vault_is_not_held(self):
+        self.book_hold()
+        d = self.driver()
+        orig = d.Run.builder_args
+        stale = self.y.add_box("stale vault", 5 * 10 ** 9, payer=False)
+
+        def builder_args(run, s, tip):
+            cmd, args, boxes = orig(run, s, tip)
+            if s["id"] == "yh":
+                args["self"] = self.y.bytes[stale]
+                boxes = [args["self"]]
+            return cmd, args, boxes
+        d.Run.builder_args = builder_args
+        st0 = self.state()
+        self.assertEqual(self.drive("run", "--upto", "yh", d=d), 2)
+        self.assertIn("yh: the held lock's first input %s is not the Vault box" % stale, self.log_text())
+        st = self.state()
+        self.assertEqual(st["steps"].get("yh", {}).get("status", "NEW"), "NEW")
+        self.assertEqual(st["reserved"], st0["reserved"])
+
+    def test_two_live_holds_out_of_order_stop(self):
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": dict(self.LOCK, hold=True)},
+                      {"id": "yh2", "chain": "yolo", "action": "lock", "expect": "mined", "params": dict(self.LOCK, hold=True, amount=5)},
+                      {"id": "yd", "chain": "yolo", "action": "lock", "expect": "mined", "params": dict(self.LOCK)},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1"}},
+                      {"id": "sh2", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh2", "node": "alt1"}},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"live": ["yh2", "yh"], "dead": ["yd"]}}])
+        self.world()
+        self.approve(steps=("sh", "sh2"), routes=self.routes())
+        self.assertEqual(self.drive("run", "--upto", "sh2"), 0)
+        self.drop_tx(self.y, self.body("yd"))
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("rs: live step yh spends", self.log_text())
+        self.assertEqual(self.state()["steps"]["yd"]["status"], "SETTLED")
+
+    def test_again_on_a_relay_update_another_update_followed_stops(self):
+        self.runbook([{"id": "f", "chain": "yolo", "action": "relay-feed", "expect": "mined", "params": {"role": "relayY", "height": 992, "maxUpdates": 2}},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked",
+                       "params": {"again": ["f.1", "f.2"], "forkAfter": 1000, "rebuildMargin": 10}}])
+        self.world()
+        self.approve(steps=("f",))
+        self.assertEqual(self.drive("run", "--upto", "f"), 0)
+        st0 = self.state()
+        self.assertEqual(st0["steps"]["f"]["subs"], ["f.1", "f.2"])
+        f2 = json.load(open(st0["steps"]["f.2"]["txFile"]))["tx"]
+        f1 = json.load(open(st0["steps"]["f.1"]["txFile"]))["tx"]
+        self.drop_tx(self.y, f2)
+        self.drop_tx(self.y, f1)
+        self.y.height = st0["steps"]["f.1"]["acceptedThroughHeight"] - 10
+        self.assertEqual(self.drive("run", "--upto", "rs"), 2)
+        self.assertIn("f.1: it is not the last update the relay relayY recorded", self.log_text())
+        st = self.state()
+        self.assertEqual((st["relays"], st["boxes"], st["steps"]["f.1"]), (st0["relays"], st0["boxes"], st0["steps"]["f.1"]))
+
+    def test_a_dead_step_still_in_flight_stops(self):
+        self.runbook([{"id": "yh", "chain": "yolo", "action": "lock", "expect": "mined", "params": dict(self.LOCK, hold=True)},
+                      {"id": "sh", "chain": "yolo", "action": "send-held", "expect": "mined", "params": {"step": "yh", "node": "alt1"}},
+                      {"id": "yd", "chain": "yolo", "action": "lock", "expect": "mined", "params": dict(self.LOCK)},
+                      {"id": "rs", "chain": "yolo", "action": "reorg-settle", "expect": "checked", "params": {"live": ["yh"], "dead": ["yd"]}}])
+        self.world()
+        self.approve(steps=("sh",), routes=self.routes())
+        self.assertEqual(self.drive("run", "--upto", "sh"), 0)
+        self.y.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "yd"), 3)
+        self.assertEqual(self.drive("dry", "rs"), 2)
+        self.assertIn("rs: dead step yd is SENT; only a SETTLED, booked step can be rolled back", self.log_text())
+
+
+class TestSavedEdges(Base):
+    book = TestSavedHeaders.book
+    claim_world = TestSavedHeaders.claim_world
+    relay = TestSavedHeaders.relay
+
+    def test_equal_work_does_not_move_the_tip(self):
+        self.book([("lose", {}), ("win", {"count": 5, "expectTip": "stays", "batch": 1})])
+        self.assertEqual(self.drive("run", "--upto", "ef2"), 0)
+        st = self.state()
+        self.assertEqual(st["steps"]["ef2"]["status"], "DONE")
+        self.assertEqual(len(st["steps"]["ef2"]["subs"]), 5)          # one update per header, every builder note as the driver's
+        self.assertEqual(self.relay()[2], st["saved"]["lose"]["headers"][-1][1])
+
+    def test_require_buried_at_exactly_the_work_needed_and_a_min_diff_above(self):
+        d4 = 4 * DRV.decode_compact(0x1d00ffff)                       # the work over lose's third header once win is fed
+        for name, mind, want in (("exactly enough", d4, 0), ("one short", d4 + 1, 3)):
+            with self.subTest(case=name):
+                self.fresh()
+                self.claim_world(lambda st: st["saved"]["lose"]["headers"][2][1], requireBuried=True, depth=1, minDiff=mind)
+                self.assertEqual(self.drive("run", "--upto", "ec"), want)
+                self.assertEqual(self.state()["steps"].get("ec", {}).get("status", "NEW"), "REFUSED-OK" if want == 0 else "NEW")
+
+    def test_a_saved_set_tampered_in_the_state_stops_with_nothing_sent(self):
+        self.book([("lose", {})])
+        st = self.state()
+        hs = st["saved"]["lose"]["headers"]
+        hs[1], hs[2] = hs[2], hs[1]
+        self.write_state(st)
+        self.assertEqual(self.drive("run", "--upto", "ef1"), 2)
+        self.assertIn("is not the child of the one before it in lose", self.log_text())
+        self.assertEqual(self.posts(self.e) + self.posts(self.e, "/transactions/check"), 0)
+
+    def test_more_updates_than_max_updates_stop_before_anything_is_sent(self):
+        self.book([("lose", {"maxUpdates": 2})])
+        self.assertEqual(self.drive("run", "--upto", "ef1"), 2)
+        self.assertIn("5 headers in updates of 2 take 3 updates, above maxUpdates 2; nothing sent", self.log_text())
+        self.assertEqual(self.posts(self.e) + self.posts(self.e, "/transactions/check"), 0)
 
 
 if __name__ == "__main__":
