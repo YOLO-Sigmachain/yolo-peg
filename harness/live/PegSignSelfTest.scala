@@ -341,6 +341,8 @@ object PegSignSelfTest {
     line("pause set with keys k2 and k3 by label: signed and verified", r7b.code == 0 && reverify(r7b, Seq(pauseY0, fundP), Seq(), Y + 2)._1, r7b.err)
     val r7c = signRun(psS, Seq(pauseY0), Seq(fundP), Y + 2, extra = Seq(s"pauseKeyFile=$pauseKF", "pauseUse=1"))
     line("pause set with one key alone: refused", r7c.code == 1 && r7c.err.contains("exactly two"), r7c.err)
+    val r7c2 = signRun(psS, Seq(pauseY0), Seq(fundP), Y + 2, extra = Seq(s"pauseKeyFile=$pauseKF", "pauseUse=k1,1"))
+    line("pause set naming key 1 twice, by label and by key position: refused", r7c2.code == 1 && r7c2.err.contains("the same key"), r7c2.err)
     // And the interpreter itself: one key cannot produce the proof.
     val oneKey = Try {
       val d = psS.done; val ctx = PegSign.context(d.tx, d.ins, IndexedSeq(), 0, ContextExtension.empty, Y + 3, 1000000L)
@@ -357,6 +359,11 @@ object PegSignSelfTest {
     line("pause set to -2, expect=refuse: printed check-only", r7e.code == 0 && str(r7e, "sendTo") == "check-only", r7e.err.split("\n").filter(_.contains("REFUSED")).mkString(" / "))
     line("  the output says the refusal is established by the interpreter, not by the node's check",
       r7e.err.contains("established by the interpreter, not by the node's check") && r7e.out.contains("established by the interpreter"), r7e.err.split("\n").find(_.contains("prover")).getOrElse(""))
+    // Keys that are no signers of this pause box cannot prove it either: that must not pass as a refusal by the contract.
+    val otherKF = tmp.resolve("other.keys").toString; PegSign.runMain(Seq("keygen", s"keyFile=$otherKF", "n=3", "prefix=0"))
+    val r7e2 = signRun(psFar, Seq(pauseY0), Seq(fundP), Y + 2, extra = Seq(s"pauseKeyFile=$otherKF", "pauseUse=1,2"))
+    line("the same spec with two keys that are not this pause box's signers: refused, nothing printed",
+      r7e2.code == 1 && r7e2.out.isEmpty && r7e2.err.contains("is not a signer of the pause box"), r7e2.err)
     val tipP = Y + 2; val h1P = tipP + 1
     val psNear = pauseSet(pauseY0, (tipP + 20160).toLong, "yolo", tipP, 0, Opts())
     val edited = json(psNear).replace("\"expect\":\"accept\"", "\"expect\":\"refuse\"")

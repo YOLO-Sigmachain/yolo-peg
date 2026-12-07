@@ -31,8 +31,8 @@
 //   keyFile      a key file (raw secrets, "label hex" lines); the one key whose P2PK tree is payerTree pays.
 //   mnemonicStdin=yes  the payer's mnemonic is read from standard input (never an argument, never an environment
 //                variable); expectAddress must equal the master or EIP-3 index 0 address it derives under prefix.
-//   pauseKeyFile, pauseUse   pause-set only: the key file of the pause keys and the two labels (or 1-based line
-//                numbers) to sign with, e.g. pauseUse=1,2.
+//   pauseKeyFile, pauseUse   pause-set only: the key file of the pause keys and the two labels (or key positions:
+//                1 is the first key; comments and blank lines are not counted) to sign with, e.g. pauseUse=1,2.
 //   allowTokenFunding=yes    a funding box holding a token not in fundTokens may be used; its tokens go to the
 //                change. Without it such boxes are never selected.
 //   confirmLocked  required on the ergo chain when the spec's permanentlyLocked is above 0.05 ERG; must equal it.
@@ -348,8 +348,10 @@ object PegSign {
       val use = s("pauseUse").split(",").map(_.trim).filter(_.nonEmpty).toVector
       req(use.distinct.size == use.size, "pauseUse: a key named twice")
       val chosen = use.map(u => ks.find(_.label == u).orElse(if (u.matches("[0-9]{1,2}") && u.toInt >= 1 && u.toInt <= ks.size) Some(ks(u.toInt - 1)) else None)
-        .getOrElse(throw SignError(s"pauseUse: $u is not a label or line number of the pause key file")))
+        .getOrElse(throw SignError(s"pauseUse: $u is not a label or key position of the pause key file")))
       req(chosen.size == 2, s"pauseUse: a pause set is signed by exactly two of the three pause keys; ${chosen.size} named")
+      // A label and a key position, or two labels over one secret, can name one key twice: compare the keys themselves.
+      req(chosen.map(_.pkHex).distinct.size == chosen.size, "pauseUse: the two names are the same key")
       chosen
     } else {
       req(!a.contains("pauseKeyFile") && !a.contains("pauseUse"), s"pauseKeyFile and pauseUse are for a pause-set spec only (this is ${spec.action})")
@@ -367,6 +369,9 @@ object PegSign {
     val contract = spec.inputs.drop(nm).map(i => known.getOrElse(i.boxId, throw SignError(s"boxes: no box with id ${i.boxId} (input of the spec)")))
     val data = spec.dataIds.map(id => known.getOrElse(id, throw SignError(s"boxes: no box with id $id (data input of the spec)")))
     contract.foreach(b => req(!java.util.Arrays.equals(b.ergoTree.bytes, payerTree.bytes), s"contract input ${hex(b.id)} is under the payer's own script"))
+    // A pause key that is no signer of the box being spent cannot prove it, whatever the action: a refusal seen with
+    // such a key says nothing about the contract.
+    pauseKeys.foreach(k => req(contract.exists(b => hex(b.ergoTree.bytes).contains(k.pkHex)), s"pauseUse: key ${k.label} is not a signer of the pause box"))
 
     // --- what the spec says the funding must bring, recomputed
     val cIn = contract.map(_.value).sum; val sOut = spec.outputs.map(_.value).sum
