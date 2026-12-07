@@ -37,15 +37,19 @@ run directory whose state.json is gone while tx/, record.txt or a request log is
 
 Fates come only from the chain. A sent transaction is SETTLED when its first input is spent by it with enough
 confirmations; SUPERSEDED when another transaction spent that input and has enough confirmations; EXPIRED when the tip
-is past the last height a node could accept it at (the spec's height plus the spent contract's freshness; never, for
-a transaction that spends no contract) while its first input is unspent and it is not in the mempool. The builder's
-acceptedThroughHeight (only as far as it looked, 20 blocks by default) decides whether to send or rebuild, never a
-fate. A refused rebroadcast is logged and counted; it never decides anything. HELD is a signed lock kept unsent;
+has reached its freshnessBound plus the confirmations (freshnessBound: the spec's height plus the spent contract's
+freshness; none, for a transaction that spends no contract) while its first input is unspent and it is not in the
+mempool. freshnessBound is an upper bound: past it a transaction can never land, but it may stop landing earlier. A
+Vault release or a Pool claim built before the end of a cap window is refused for good from the height the next window
+opens, which the builder's acceptedThroughHeight shows. The driver waits to the upper bound on purpose: it keeps the
+step SENT and rebroadcasts, refusals logged, rather than trust a simulated refusal. acceptedThroughHeight (only as far
+as the builder looked, 20 blocks by default) decides whether to send or rebuild, never a fate. A refused rebroadcast
+is logged and counted; it never decides anything. HELD is a signed lock kept unsent;
 ROLLED-BACK is a step reorg-settle found spent away on the final chain; DROPPED is a held lock whose bytes are never
 sent (never posted, or lost to the dead step); LEFT is a send-held step given up. All four are passed over by run,
 as SETTLED is. A step rebuilt by reorg-settle keeps its earlier attempts: its first input spent by one of them is
-SETTLED by that one, not SUPERSEDED, even once the step is EXPIRED (which it is only past the last accepted height of
-every attempt). For such a step, and in every fate reorg-settle reads, a spend counts only when the spending
+SETTLED by that one, not SUPERSEDED, even once the step is EXPIRED (which it is only past the freshnessBound of every
+attempt, plus the confirmations). For such a step, and in every fate reorg-settle reads, a spend counts only when the spending
 transaction's block is the node's block at that height (GET /blocks/at): a node's index can still show a spend of the
 branch that lost.
 
@@ -106,17 +110,18 @@ For a planned reorganisation of the YOLO chain (a second YOLO node cut off, two 
                  once the tip is within rebuildMargin (default 10) blocks of the old transaction's acceptedThroughHeight
                  and its first input is unspent, the step is un-booked and left NEW for run to build afresh at the old
                  fee times rebuildFeeFactor (2 to 10, default 2); the old txid and signed bytes are kept as an earlier
-                 attempt (its payer boxes reserved until the step settles or the tip is past its accepted height), and
-                 whichever lands settles the step, booked once with that one's amounts and fee. forkAfter: the height
-                 of the last block common to both branches (needed when live is empty): every yolo step that settled
-                 above it (above the hold, without forkAfter) must be named. ifHeld "again": live steps never posted
-                 become DROPPED (their payer boxes reserved until the tip is past their accepted height) and the dead
-                 step is taken as an again step; live steps posted are decided by who spent the held lock's first
-                 input on the main node: the held lock (as without ifHeld), the dead step or one of its attempts (the
-                 held lock is DROPPED, lost to it, its payer boxes freed, and the dead step taken as an again step), or
-                 nobody yet (the dead step is taken by the again rules meanwhile, and no decision). Nothing else
-                 changes until every fate is known; then the Vault side becomes the live lock's snapshot plus the live
-                 locks, in one save.
+                 attempt (its payer boxes reserved until the step settles or the tip is past its freshnessBound (the
+                 spec's height plus the contract's freshness)), and whichever lands settles the step, booked once with
+                 that one's amounts and fee. forkAfter: the height of the last block common to both branches (needed
+                 when live is empty): every yolo step that settled above it (above the hold, without forkAfter) must be
+                 named. ifHeld "again": live steps never posted become DROPPED (their payer boxes reserved until the tip
+                 is past its freshnessBound (the spec's height plus the contract's freshness)) and the dead step is
+                 taken as an again step; live steps posted are decided by who spent the held lock's first input on the
+                 main node: the held lock (as without ifHeld), the dead step or one of its attempts (the held lock is
+                 DROPPED, lost to it, its payer boxes freed, and the dead step taken as an again step), or nobody yet
+                 (the dead step is taken by the again rules meanwhile, and no decision). Nothing else changes until
+                 every fate is known; then the Vault side becomes the live lock's snapshot plus the live locks, in one
+                 save.
   claim, release with expect refused and [offChain: true [requireBuried: true]]: the proven header must be recorded by
                  the relay off its best chain, the builder's spec must say so; requireBuried first waits (exit 3) until
                  the relay's tip work over the header's own is DEPTH times max(its difficulty, minDiff).
@@ -669,7 +674,9 @@ class Run:
         line = " | ".join([time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), kind] + [str(x) for x in fields]) + "\n"
         fd = os.open(os.path.join(self.dir, LEDGER), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            os.write(fd, line.encode())
+            data = memoryview(line.encode())
+            while data:
+                data = data[os.write(fd, data):]
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -1413,6 +1420,8 @@ class Run:
                 raise Stop("%s: the fee output is not the configured fee" % sid)
             if tx["id"] != signed["txId"] or tx["inputs"][0]["boxId"] != signed["firstInput"]:
                 raise Stop("%s: the signer's transaction id or first input does not match its transaction" % sid)
+            if not is_hex64(signed["txId"]) or not is_hex64(signed["firstInput"]):
+                raise Stop("%s: the signer's transaction id or first input is not 64 hex" % sid)
         except (KeyError, TypeError, IndexError, ValueError, AttributeError) as e:
             raise Stop("%s: the signer's output is not the shape it must be (%s)" % (sid, type(e).__name__))
 
@@ -1457,16 +1466,32 @@ class Run:
         labels = [x.get("input") for x in (sj.get("interpreter") or {}).get("inputs", []) if isinstance(x, dict)]
         fresh = None
         if int(sj.get("contractInputs", 0)) > 0:
-            fresh = int(sj["height"]) + max([FRESHNESS.get(l, 0) for l in labels] or [0])
+            if not labels:
+                raise Stop("the spec spends a contract input and names none in its interpreter block; not sent")
+            for l in labels:
+                if l not in FRESHNESS:
+                    raise Stop("the spec spends a contract input labelled %r, which has no known freshness; not sent" % (l,))
+            fresh = int(sj["height"]) + max(FRESHNESS[l] for l in labels)
         return through, fresh
+
+    def check_out0_height(self, sid, signed, spec):
+        """The freshnessBound is computed from the spec's height: it holds only if output 0 carries that height."""
+        with open(spec) as f:
+            h = int(json.load(f)["height"])
+        got = ((signed.get("tx") or {}).get("outputs") or [{}])[0].get("creationHeight")
+        if got != h:
+            raise Stop("%s: output 0's creation height %s is not the spec's height %d; not sent" % (sid, got, h))
 
     @staticmethod
     def land_bound(t):
-        """The last height at which a node could still accept t's transaction: its freshnessBound. Every path of every
-        peg contract needs the successor's creation height (the spec's height) within FRESHNESS of HEIGHT, so past it
-        the transaction can never land. None (a transaction of payer boxes only): it never expires by height.
-        acceptedThroughHeight is only as far as the builder looked (its span, default 20 blocks): it may decide whether
-        to send or rebuild, never that a transaction can no longer land."""
+        """An upper bound on the height at which a node could still accept t's transaction: its freshnessBound. Every
+        path of every peg contract needs the successor's creation height (the spec's height) within FRESHNESS of
+        HEIGHT, so past it the transaction can never land. It may stop landing earlier: a Vault release or a Pool claim
+        built before the end of a cap window is refused for good from the height the next window opens, which the
+        builder's acceptedThroughHeight shows. The driver waits to the upper bound on purpose (the step stays SENT and
+        is rebroadcast, refusals logged) rather than trust a simulated refusal. None (a transaction of payer boxes
+        only): it never expires by height. acceptedThroughHeight is only as far as the builder looked (its span,
+        default 20 blocks): it may decide whether to send or rebuild, never that a transaction can no longer land."""
         return t.get("freshnessBound")
 
     def fresh_tip(self, chain, sid, spec):
@@ -1506,6 +1531,8 @@ class Run:
             self.gate_peek(WITNESS_ROUTES + ["GET /utxo/byIdBinary/{id}"], sid)
         self.fresh_tip(chain, sid, spec)
         through, fresh = self.spec_bounds(spec)
+        if fresh is not None:
+            self.check_out0_height(sub, signed, spec)
         os.makedirs(os.path.join(self.dir, "tx"), exist_ok=True)
         path = os.path.join(self.dir, "tx", sub + ".json")
         write_atomic(path, json.dumps(signed))
@@ -1623,7 +1650,7 @@ class Run:
                 if pst == 404:
                     ust, _ = self.request(chain, "GET", "/utxo/byId/" + first, sid=sid, allow=(200, 404), node=node)
                     if ust == 200:
-                        if bound is not None and h > int(bound):
+                        if bound is not None and h >= int(bound) + need:
                             t.update({"status": "EXPIRED", "expiredAt": h})
                             self.save()
                             self.log("EXPIRED %s%s: the tip %d is past %s, the first input %s is unspent and %s is not in the mempool" % (sub, where, h, bound, first, txid))
@@ -1833,6 +1860,8 @@ class Run:
             raise Stop("%s: the held lock's first input %s is not the Vault box %s; not held" % (sid, signed["firstInput"], vault))
         self.request(ch, "POST", "/transactions/check", body=signed["tx"], sid=sid)
         through, fresh = self.spec_bounds(spec)
+        if fresh is not None:
+            self.check_out0_height(sid, signed, spec)
         os.makedirs(os.path.join(self.dir, "tx"), exist_ok=True)
         path = os.path.join(self.dir, "tx", sid + ".json")
         write_atomic(path, json.dumps(signed))
@@ -2052,6 +2081,17 @@ class Run:
         t = self.st(sid)
         ids = t["outputIds"]
         out0, ob = self.settle_output(ch, sid, sid, with_bytes=True) if a != "split" else (None, None)
+        start = None
+        if a == "start-relay":
+            # checked before anything in the state changes
+            start = t.get("relayStart")
+            if start is None:     # sent before the start id was kept on the step
+                with open(os.path.join(self.dir, "headers", p.get("role") + ".txt")) as f:
+                    start = f.readline().split()[1]
+            carried = relay_tip_ids(ob, t["txId"])
+            if start not in carried:
+                raise Stop("%s: the relay box %s carries %s in R7, not the start header %s; the books are not written"
+                           % (sid, out0, " or ".join(carried) or "no start header id", start))
         if a == "split":
             for i, o in enumerate(p["outputs"]):
                 if o.get("as"):
@@ -2070,14 +2110,6 @@ class Run:
             self.state["tokens"][role + "Nft"] = {"id": m, "chain": ch, "amount": 1}
             self.unreserve(m)
             if a == "start-relay":
-                start = t.get("relayStart")
-                if start is None:     # sent before the start id was kept on the step
-                    with open(os.path.join(self.dir, "headers", role + ".txt")) as f:
-                        start = f.readline().split()[1]
-                carried = relay_tip_ids(ob, t["txId"])
-                if start not in carried:
-                    raise Stop("%s: the relay box %s carries %s in R7, not the start header %s; the books are not written"
-                               % (sid, out0, " or ".join(carried) or "no start header id", start))
                 self.state["relays"][role] = {"file": p["file"], "kind": "batch" if "batch" in p["file"] else "single", "start": start, "done": [],
                                               "headerFile": os.path.join(self.dir, "headers", role + ".txt"),
                                               "floor": str(self.ref(p["FLOOR"])) if "FLOOR" in p else None}
@@ -2474,14 +2506,14 @@ class Run:
         if bound is not None and h + 1 > int(bound):
             pos = [r["id"] for r in self.runbook].index(sid)
             if self.later_if_held(hsid, pos) and not dry:
-                # The held lock can no longer land; a later reorg-settle with ifHeld "again" takes it from here.
+                # The held lock is not posted; a later reorg-settle with ifHeld "again" takes it from here.
                 t.update({"status": "LEFT", "leftAt": h, "node": node, "held": hsid})
                 self.save()
-                self.log("%s: the alt node %s is at %d; the held transaction %s can be accepted only through %s: LEFT, never posted; "
-                         "the run goes on" % (sid, node, h, ht["txId"], bound))
-                self.record(sid, "send-held LEFT: %s can no longer be accepted; the held bytes were never posted" % hsid)
+                self.log("%s: the alt node %s is at %d; the held transaction %s is past the builder's acceptedThroughHeight %s: not posted; "
+                         "LEFT, the run goes on" % (sid, node, h, ht["txId"], bound))
+                self.record(sid, "send-held LEFT: %s is past the builder's acceptedThroughHeight %s: not posted" % (hsid, bound))
                 return "LEFT"
-            raise Stop("%s: the alt node %s is at %d; the held transaction %s can be accepted only through %s; not sent" % (sid, node, h, ht["txId"], bound))
+            raise Stop("%s: the alt node %s is at %d; the held transaction %s is past the builder's acceptedThroughHeight %s: not posted" % (sid, node, h, ht["txId"], bound))
         cst, cj = self.request("yolo", "POST", "/transactions/check", body=signed["tx"], sid=sid, allow=(200, 400), node=node)
         if cst != 200:
             raise Stop("%s: the alt node %s's check refuses the held transaction %s: %s; not sent" % (sid, node, ht["txId"], self.scrub(str(cj))[:200]))
@@ -2605,22 +2637,23 @@ class Run:
         tip is past that attempt's accepted height. A dry run changes nothing."""
         if chain != "yolo" or dry:
             return
+        need = int(self.cfg["chains"][chain]["confirmations"])
         for x, t in self.state["steps"].items():
             for att in t.get("attempts", []):
                 if not att.get("reservedByAttempt") or att.get("released"):
                     continue
                 ab = self.land_bound(att)
-                if t.get("status") == "SETTLED" or (ab is not None and tip > int(ab)):
+                if t.get("status") == "SETTLED" or (ab is not None and tip >= int(ab) + need):
                     self.state["reserved"] = [b for b in self.state["reserved"] if b not in att["reservedByAttempt"]]
                     att["released"] = tip
                     self.save()
                     self.log("%s: its earlier attempt %s %s: its payer box(es) %s are no longer reserved" % (
-                        x, att["txId"], "is settled with the step" if t.get("status") == "SETTLED" else "can no longer be accepted (the tip %d is past %s)" % (tip, ab),
+                        x, att["txId"], "is settled with the step" if t.get("status") == "SETTLED" else "can no longer land (the tip %d is past its freshnessBound %s and the confirmations)" % (tip, ab),
                         ", ".join(att["reservedByAttempt"])))
             if t.get("status") != "DROPPED" or t.get("released") or not t.get("reservedByHold"):
                 continue
             bound = self.land_bound(t)
-            if bound is not None and tip > int(bound):
+            if bound is not None and tip >= int(bound) + need:
                 self.state["reserved"] = [b for b in self.state["reserved"] if b not in t["reservedByHold"]]
                 t["released"] = tip
                 self.save()
@@ -2758,7 +2791,7 @@ class Run:
         self.save()
         if os.path.abspath(t["txFile"]) != os.path.abspath(keep) and os.path.exists(t["txFile"]):
             os.remove(t["txFile"])
-        self.log("%s: %s: its transaction %s (block %s before the reorganisation) is near its last accepted height %s: put back to be "
+        self.log("%s: %s: its transaction %s (block %s before the reorganisation) is near its acceptedThroughHeight %s: put back to be "
                  "built afresh with fee %d; the old one is kept as an earlier attempt and settles the step if it lands" %
                  (rsid, x, att["txId"], att.get("block"), att.get("acceptedThroughHeight", att.get("freshnessBound")), fee))
 

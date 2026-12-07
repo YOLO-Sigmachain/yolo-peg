@@ -489,6 +489,10 @@ if ctl.get("txIdChanged"):
     signed["txId"] = "dd" * 32
 if ctl.get("firstInputChanged"):
     signed["firstInput"] = "dd" * 32
+if ctl.get("txIdUpper"):
+    signed["txId"] = tx["id"] = txid.upper()
+if ctl.get("out0Height"):
+    tx["outputs"][0]["creationHeight"] += 1
 if ctl.get("sendTo"):
     signed["sendTo"] = ctl["sendTo"]
 print(json.dumps(signed))
@@ -1147,7 +1151,8 @@ class TestSignedLedger(Base):
     def test_ledger_tampering_stops_with_no_send(self):
         flags = {"burn": "never burned", "unbalance": "value in is not value out", "feeMoved": "the change is not last",
                  "feeAltered": "not the configured fee", "changeAltered": "the change is not last", "txIdChanged": "transaction id or first input",
-                 "firstInputChanged": "transaction id or first input", "sendTo": "it is never sent"}
+                 "firstInputChanged": "transaction id or first input", "sendTo": "it is never sent",
+                 "txIdUpper": "transaction id or first input is not 64 hex"}
         for flag, words in flags.items():
             with self.subTest(flag=flag):
                 self.fresh()
@@ -1902,6 +1907,8 @@ class TestRobustness(Base):
             led = f.read()
         self.assertIn("| OUT | ef.1 | 0", led)
         self.assertIn("| CREDIT | ef.1 | -3000000", led)
+        credits = [l.split(" | ") for l in led.splitlines() if " | CREDIT | ef.1 | " in l]
+        self.assertEqual([x[4] for x in credits], [st["steps"]["ef.1"]["txId"]])
 
 
 class TestSecrets(Base):
@@ -2728,7 +2735,7 @@ class TestHoldAndReorg(ReorgBase):
         self.approve(steps=("sh",), routes=self.routes())
         self.a.height = self.state()["steps"]["yh"]["acceptedThroughHeight"]
         self.assertEqual(self.drive("run", "--upto", "sh"), 2)
-        self.assertIn("can be accepted only through", self.log_text())
+        self.assertIn("is past the builder's acceptedThroughHeight", self.log_text())
         self.assertEqual(self.posts(self.a), 0)
 
     def test_send_held_guards_on_peers_and_mining(self):
@@ -3772,7 +3779,7 @@ class TestLeave(HeldBase):
         st = self.state()
         self.assertEqual((st["steps"]["sh"]["status"], st["steps"]["yh"]["status"], st["steps"]["rs"]["status"]), ("LEFT", "DROPPED", "DONE"))
         self.assertEqual((self.posts(self.a), self.posts(self.a, "/transactions/check")), (0, 0))
-        self.assertTrue(any("| sh | send-held LEFT: yh can no longer be accepted" in l for l in self.record_lines()))
+        self.assertTrue(any("| sh | send-held LEFT: yh is past the builder's acceptedThroughHeight" in l for l in self.record_lines()))
 
     def test_a_failed_guard_stops_and_leave_is_the_way_out(self):
         self.book()
@@ -4693,6 +4700,48 @@ class TestReviewWave(Base):
         self.assertEqual(self.drive("witness", "ef"), 2)
         self.assertEqual(self.state()["steps"]["ef.1"]["status"], "EXPIRED")
         self.assertIn("EXPIRED ef.1: the tip %d is past %d" % (t["freshnessBound"] + 1, t["freshnessBound"]), self.log_text())
+
+    def test_an_update_is_expired_only_its_confirmations_past_its_freshness(self):
+        self.cfg["chains"]["ergo"]["confirmations"] = 2
+        self.write_cfg()
+        self.runbook([{"id": "ef", "chain": "ergo", "action": "relay-feed", "expect": "mined",
+                       "params": {"role": "relayE", "proof": "pv", "depth": 1, "maxUpdates": 10}}])
+        self.world()
+        self.approve(steps=("ef",), routes={k: 1000 for k in ALL_ROUTES})
+        self.e.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "ef"), 3)
+        t = self.state()["steps"]["ef.1"]
+        self.e.height = t["freshnessBound"] + 1                         # bound + need - 1: not yet
+        self.assertEqual(self.drive("witness", "ef"), 2)
+        self.assertEqual(self.state()["steps"]["ef.1"]["status"], "SENT")
+        self.assertNotIn("EXPIRED", self.log_text())
+        self.e.height = t["freshnessBound"] + 2                         # bound + need
+        self.assertEqual(self.drive("witness", "ef"), 2)
+        self.assertEqual(self.state()["steps"]["ef.1"]["status"], "EXPIRED")
+        self.assertEqual(self.state()["steps"]["ef.1"]["expiredAt"], t["freshnessBound"] + 2)
+
+    def test_a_contract_input_with_no_known_freshness_stops(self):
+        self.ensure_state()
+        d = self.driver()
+        r = d.Run(self.run_dir, writable=False)
+        spec = os.path.join(self.tmp, "spec-unknown.json")
+        with open(spec, "w") as f:
+            json.dump({"height": 1000, "contractInputs": 1, "interpreter": {"inputs": [{"input": "Mystery", "ok": True}]}}, f)
+        with self.assertRaises(d.Stop) as cm:
+            r.spec_bounds(spec)
+        self.assertIn("'Mystery'", str(cm.exception))
+
+    def test_an_output_0_off_the_specs_height_is_not_sent(self):
+        self.runbook([{"id": "ef", "chain": "ergo", "action": "relay-feed", "expect": "mined",
+                       "params": {"role": "relayE", "proof": "pv", "depth": 1, "maxUpdates": 10}}])
+        self.world()
+        self.approve(steps=("ef",), routes={k: 1000 for k in ALL_ROUTES})
+        self.set_ctl(out0Height=True)
+        self.assertEqual(self.drive("run", "--upto", "ef"), 2)
+        self.assertIn("output 0's creation height", self.log_text())
+        self.assertEqual(self.posts(self.e), 0)
+        self.assertEqual(self.state()["steps"]["ef.1"]["status"], "NEW")
+        self.assertNotIn("txId", self.state()["steps"]["ef.1"])
 
     def start_relay_steps(self):
         self.runbook([{"id": "es", "chain": "ergo", "action": "split", "expect": "mined", "params": {"outputs": [{"value": 30000000, "as": "mintR"}]}},
