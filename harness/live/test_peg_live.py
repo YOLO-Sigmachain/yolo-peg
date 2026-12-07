@@ -321,6 +321,9 @@ if cmd == "start-pool":
 value = {"lock": int(a.get("amount", 0)), "claim": int(a.get("payValue", 1000000)), "pause-set": int(a.get("add", 0)),
          "relay-update": int(a.get("add", 0)) - int(a.get("take", 0))}.get(cmd, int(a["value"]) if cmd.startswith("start-") else 0)
 outs = [{"value": 1000000000, "ergoTree": "00", "creationHeight": h, "assets": assets, "additionalRegisters": {}}]
+if cmd == "start-relay":
+    # as the builder does: the start header is the relay's tip, its id in R7, its work in R8
+    outs[0]["additionalRegisters"] = {"R7": "0e20" + ctl.get("startInBox", a["start"]), "R8": "060105"}
 if cmd == "claim":
     outs.append({"value": 1000000, "ergoTree": "00", "creationHeight": h, "assets": [], "additionalRegisters": {}})
 if cmd == "release":
@@ -1568,7 +1571,15 @@ class TestWitness(Base):
         self.assertEqual(self.drive("run", "--upto", "yl"), 3)
         t = self.state()["steps"]["yl"]
         self.assertEqual(t["acceptedThroughHeight"], self.y.height + 3)
+        self.assertEqual(t["freshnessBound"], self.y.height + 80)       # the spec's height plus the Vault's freshness
+        # past how far the builder looked, but a node can still accept it: not EXPIRED
         self.y.height = t["acceptedThroughHeight"] + 1
+        self.assertEqual(self.drive("witness", "yl"), 2)
+        self.assertEqual(self.state()["steps"]["yl"]["status"], "SENT")
+        self.y.height = t["freshnessBound"]
+        self.assertEqual(self.drive("witness", "yl"), 2)
+        self.assertEqual(self.state()["steps"]["yl"]["status"], "SENT")
+        self.y.height = t["freshnessBound"] + 1
         self.y.mempool.add(t["txId"])
         self.assertEqual(self.drive("witness", "yl"), 2)
         self.assertEqual(self.state()["steps"]["yl"]["status"], "SENT")
@@ -2890,7 +2901,12 @@ class TestHoldAndReorg(ReorgBase):
         self.assertEqual(st["boxes"]["vault"], st["steps"]["yd"]["outputIds"][0])
         self.assertTrue(any("| yh | lock DROPPED" in l for l in self.record_lines()))
         self.assertTrue(any("| yd | reorg-settle rs: settled again" in l for l in self.record_lines()))
-        self.y.height = held["acceptedThroughHeight"] + 1
+        r = self.driver().Run(self.run_dir)
+        r.release_dropped("yolo", held["freshnessBound"])             # past acceptedThroughHeight, a node could still accept it
+        self.assertGreater(held["freshnessBound"], held["acceptedThroughHeight"])
+        for b in held["reservedByHold"]:
+            self.assertIn(b, r.state["reserved"])
+        self.y.height = held["freshnessBound"] + 1
         self.assertEqual(self.drive("run", "--upto", "y9"), 0)
         for b in held["reservedByHold"]:
             self.assertNotIn(b, self.state()["reserved"])
@@ -3866,7 +3882,7 @@ class TestAttempts(AgainBase):
         st0 = self.put_back()
         self.y.on_send = "drop"
         self.assertEqual(self.drive("run", "--upto", "rs"), 3)
-        self.y.height = self.state()["steps"]["yp"]["acceptedThroughHeight"] + 1
+        self.y.height = self.state()["steps"]["yp"]["freshnessBound"] + 1
         self.assertEqual(self.drive("run", "--upto", "rs"), 2)
         self.assertEqual(self.state()["steps"]["yp"]["status"], "EXPIRED")
         self.y.apply(self.old)                                        # the earlier attempt lands after all
@@ -3879,13 +3895,14 @@ class TestAttempts(AgainBase):
         self.assertEqual(self.drive("witness", "yp"), 0)
 
     def test_expired_only_past_the_last_accepted_height_of_every_attempt(self):
-        st0 = self.put_back()
-        old_bound = st0["steps"]["yp"]["acceptedThroughHeight"]
-        self.set_ctl(through=1)                                       # the new attempt can be accepted for one block only
+        self.put_back()
         self.y.on_send = "drop"
         self.assertEqual(self.drive("run", "--upto", "rs"), 3)
-        new_bound = self.state()["steps"]["yp"]["acceptedThroughHeight"]
-        self.assertLess(new_bound, old_bound)
+        st = self.state()
+        new_bound = st["steps"]["yp"]["freshnessBound"]
+        old_bound = new_bound + 10                                    # an earlier attempt a node can accept for longer
+        st["steps"]["yp"]["attempts"][0]["freshnessBound"] = old_bound
+        self.write_state(st)
         self.y.height = new_bound + 1                                 # past the new attempt's height, not the old one's
         self.assertEqual(self.drive("run", "--upto", "rs"), 3)
         self.assertEqual(self.state()["steps"]["yp"]["status"], "SENT")
@@ -4480,7 +4497,7 @@ class TestDeadStepWhileHeldCanLand(HeldBase):
         self.assertEqual(self.drive("run", "--upto", "rs"), 3)
         t = self.state()["steps"]["yd"]
         self.assertEqual((t["status"], t.get("attempts")), ("SETTLED", None))       # not put back
-        self.assertIn("but the held lock can still be accepted through %d: not built afresh" % st0["steps"]["yh"]["acceptedThroughHeight"], self.log_text())
+        self.assertIn("but the held lock can still be accepted through %d: not built afresh" % st0["steps"]["yh"]["freshnessBound"], self.log_text())
         self.assertEqual(self.y.sent_bodies[-1], yd)                  # its same bytes posted again
         self.y.apply(self.body("yh"))                                 # the held lock lands on the main node
         self.assertEqual(self.drive("run", "--upto", "rs"), 0)
@@ -4505,7 +4522,7 @@ class TestDeadStepWhileHeldCanLand(HeldBase):
                 st0 = self.left(gap=5)
                 old = st0["steps"]["yd"]
                 self.assertGreater(old["acceptedThroughHeight"], st0["steps"]["yh"]["acceptedThroughHeight"])
-                self.y.height = st0["steps"]["yh"]["acceptedThroughHeight"] + 1     # the held lock can no longer be accepted
+                self.y.height = st0["steps"]["yh"]["freshnessBound"] + 1            # the held lock can no longer be accepted
                 self.assertGreaterEqual(self.y.height, old["acceptedThroughHeight"] - 10)
                 self.assertEqual(self.drive("run", "--upto", "rs"), 3)
                 t = self.state()["steps"]["yd"]
@@ -4540,7 +4557,7 @@ class TestNotMinedAndSecondRollback(AgainBase):
         self.y.on_send = "drop"
         self.assertEqual(self.drive("run", "--upto", "rs"), 3)
         new_id = self.state()["steps"]["yp"]["txId"]
-        self.y.height = self.state()["steps"]["yp"]["acceptedThroughHeight"] + 1
+        self.y.height = self.state()["steps"]["yp"]["freshnessBound"] + 1
         self.assertEqual(self.drive("run", "--upto", "rs"), 2)
         self.y.apply(self.old)
         self.assertEqual(self.drive("run", "--upto", "rs"), 0)
@@ -4635,6 +4652,130 @@ class TestPlanBoundRebuilt(AgainBase):
         self.assertIn("GET /blocks/at/{height}", seen)
         for k, n in seen.items():
             self.assertLessEqual(n, plan.get(k, 0), k)
+
+
+class TestReviewWave(Base):
+    """A transaction expires only past the last height a node could accept it; the relay's start is the header the
+    start-relay transaction carries; a ledger line with a transaction id counts once; write_atomic writes every byte."""
+
+    def test_a_relay_update_past_the_builders_span_but_not_its_freshness_is_not_expired_and_settles(self):
+        self.runbook([{"id": "ef", "chain": "ergo", "action": "relay-feed", "expect": "mined",
+                       "params": {"role": "relayE", "proof": "pv", "depth": 1, "maxUpdates": 10}}])
+        self.world()
+        self.approve(steps=("ef",), routes={k: 1000 for k in ALL_ROUTES})
+        self.e.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "ef"), 3)
+        t = self.state()["steps"]["ef.1"]
+        self.assertEqual(t["freshnessBound"] - t["acceptedThroughHeight"], 60)     # relay: 80, the builder's span: 20
+        # the feed restarted more than 20 blocks later, the update still unmined
+        self.e.height = t["acceptedThroughHeight"] + 5
+        self.assertEqual(self.drive("run", "--upto", "ef"), 3)
+        self.assertEqual(self.state()["steps"]["ef.1"]["status"], "SENT")
+        self.assertNotIn("EXPIRED", self.log_text())
+        # then it is mined
+        self.e.apply(next(b for b in self.e.sent_bodies if b["id"] == t["txId"]))
+        self.e.on_send = "mine"
+        self.assertEqual(self.drive("run", "--upto", "ef"), 0)
+        st = self.state()
+        self.assertEqual(st["steps"]["ef.1"]["status"], "SETTLED")
+        self.assertEqual(st["steps"]["ef.1"]["txId"], t["txId"])
+        self.assertEqual(st["steps"]["ef"]["status"], "DONE")
+
+    def test_a_relay_update_past_its_freshness_unspent_and_out_of_the_mempool_is_expired(self):
+        self.runbook([{"id": "ef", "chain": "ergo", "action": "relay-feed", "expect": "mined",
+                       "params": {"role": "relayE", "proof": "pv", "depth": 1, "maxUpdates": 10}}])
+        self.world()
+        self.approve(steps=("ef",), routes={k: 1000 for k in ALL_ROUTES})
+        self.e.on_send = "drop"
+        self.assertEqual(self.drive("run", "--upto", "ef"), 3)
+        t = self.state()["steps"]["ef.1"]
+        self.e.height = t["freshnessBound"] + 1
+        self.assertEqual(self.drive("witness", "ef"), 2)
+        self.assertEqual(self.state()["steps"]["ef.1"]["status"], "EXPIRED")
+        self.assertIn("EXPIRED ef.1: the tip %d is past %d" % (t["freshnessBound"] + 1, t["freshnessBound"]), self.log_text())
+
+    def start_relay_steps(self):
+        self.runbook([{"id": "es", "chain": "ergo", "action": "split", "expect": "mined", "params": {"outputs": [{"value": 30000000, "as": "mintR"}]}},
+                      {"id": "er", "chain": "ergo", "action": "start-relay", "expect": "mined",
+                       "params": {"role": "relayE", "file": "relay_e_v0.es", "startHeight": 990, "value": 20000000, "mintFrom": "$boxes.mintR"}}])
+        self.approve(steps=("es", "er"))
+        self.assertEqual(self.drive("run", "--upto", "es"), 0)
+
+    def test_a_start_relay_rebuilt_after_a_reorganisation_at_its_start_height_books_the_new_start(self):
+        self.start_relay_steps()
+        old = self.y.header_at(990)["id"]
+        self.set_ctl(signerRefuse=True)             # built with the old header, never sent
+        self.assertEqual(self.drive("run", "--upto", "er"), 2)
+        self.y.fork_at(990)
+        new = self.y.header_at(990)["id"]
+        self.assertNotEqual(new, old)
+        self.set_ctl()
+        self.assertEqual(self.drive("run", "--upto", "er"), 0)
+        st = self.state()
+        with open(os.path.join(self.run_dir, "headers", "relayE.txt")) as f:
+            self.assertEqual(f.readline().split()[1], old)          # the file still has the old header on top
+        self.assertEqual(st["steps"]["er"]["relayStart"], new)
+        self.assertEqual(st["relays"]["relayE"]["start"], new)
+        self.assertTrue(st["steps"]["er"]["booked"])
+
+    def test_a_relay_box_that_does_not_carry_the_start_header_is_not_booked(self):
+        self.start_relay_steps()
+        self.set_ctl(startInBox="ab" * 32)
+        self.assertEqual(self.drive("run", "--upto", "er"), 2)
+        st = self.state()
+        self.assertEqual(st["steps"]["er"]["status"], "SETTLED")
+        self.assertFalse(st["steps"]["er"].get("booked"))
+        self.assertNotIn("relayE", st.get("relays", {}))
+        self.assertIn("carries %s in R7, not the start header %s" % ("ab" * 32, self.y.header_at(990)["id"]), self.log_text())
+
+    def test_a_ledger_line_with_a_transaction_id_counts_once_and_an_old_ledger_sums_as_before(self):
+        self.ensure_state()
+        a, b = "a1" * 32, "b2" * 32
+        lines = ["2026-01-01T00:00:00Z | REQ | GET /info | e1",
+                 "2026-01-01T00:00:00Z | OUT | e1 | 5000",              # the old format, no id: each line counts
+                 "2026-01-01T00:00:00Z | OUT | e1 | 5000",
+                 "2026-01-01T00:00:00Z | CREDIT | e1 | -100",
+                 "2026-01-01T00:00:00Z | OUT | e2 | 7000 | " + a,       # written again after a crash: once
+                 "2026-01-01T00:00:00Z | OUT | e2 | 7000 | " + a,
+                 "2026-01-01T00:00:00Z | OUT | e3 | 7000 | " + b,       # another transaction: counts
+                 "2026-01-01T00:00:00Z | CREDIT | e3 | -300 | " + b,
+                 "2026-01-01T00:00:00Z | CREDIT | e3 | -300 | " + b]
+        with open(os.path.join(self.run_dir, "ledger-ergo.log"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        r = self.driver().Run(self.run_dir, writable=False)
+        routes, outflow = r.ledger_read()
+        self.assertEqual(routes, {"GET /info": 1})
+        self.assertEqual(outflow, 5000 + 5000 - 100 + 7000 + 7000 - 300)
+        with open(os.path.join(self.run_dir, "ledger-ergo.log"), "w") as f:
+            f.write("\n".join(l for l in lines if l.count(" | ") == 3) + "\n")
+        self.assertEqual(r.ledger_read()[1], 5000 + 5000 - 100)
+
+    def test_a_send_puts_its_transaction_id_on_the_ledger_line(self):
+        self.runbook(self.steps[1:])
+        self.approve()
+        self.assertEqual(self.drive("run", "--upto", "e1"), 0)
+        t = self.state()["steps"]["e1"]
+        with open(os.path.join(self.run_dir, "ledger-ergo.log")) as f:
+            outs = [l.rstrip("\n").split(" | ") for l in f if " | OUT | " in l]
+        self.assertEqual([(x[2], int(x[3]), x[4]) for x in outs], [("e1", t["outflow"], t["txId"])])
+
+    def test_write_atomic_completes_a_short_write(self):
+        d = self.driver()
+
+        class ShortOs:
+            def __getattr__(self, k):
+                return getattr(os, k)
+
+            @staticmethod
+            def write(fd, data):
+                return os.write(fd, bytes(data[:3]))
+        d.os = ShortOs()
+        path = os.path.join(self.tmp, "short.json")
+        text = json.dumps({"k": "TEST " * 50})
+        d.write_atomic(path, text)
+        with open(path) as f:
+            self.assertEqual(f.read(), text)
+        self.assertFalse(os.path.exists(path + ".tmp"))
 
 
 if __name__ == "__main__":

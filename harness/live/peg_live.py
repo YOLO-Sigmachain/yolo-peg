@@ -31,21 +31,23 @@ The Ergo chain is gated request by request: without <run-dir>/approved.json no r
 node. Every Ergo request goes through gate(): approved.json is read and checked (runId, the sha256 of the runbook, of
 config.json and of both jars, the payer, the ceiling), then the step id, the route and its count; the count is saved
 and appended to <run-dir>/ledger-ergo.log before the request is made. A refuse-expected step goes to the check route
-only, never the send route. ledger-ergo.log also holds every Ergo outflow; it is append-only, and at start-up the
-counts and the outflow are the larger of the ledger's and the state's. A run directory whose state.json is gone while
-tx/, record.txt or a request log is there is never started afresh.
+only, never the send route. ledger-ergo.log also holds every Ergo outflow (each line with its transaction id, counted
+once); it is append-only, and at start-up the counts and the outflow are the larger of the ledger's and the state's. A
+run directory whose state.json is gone while tx/, record.txt or a request log is there is never started afresh.
 
 Fates come only from the chain. A sent transaction is SETTLED when its first input is spent by it with enough
 confirmations; SUPERSEDED when another transaction spent that input and has enough confirmations; EXPIRED when the tip
-is past the height it could be accepted to (acceptedThroughHeight, or the spec's height plus the spent contract's
-freshness) while its first input is unspent and it is not in the mempool. A refused rebroadcast is logged and counted;
-it never decides anything. HELD is a signed lock kept unsent; ROLLED-BACK is a step reorg-settle found spent away on
-the final chain; DROPPED is a held lock whose bytes are never sent (never posted, or lost to the dead step); LEFT is a
-send-held step given up. All four are passed over by run, as SETTLED is. A step rebuilt by reorg-settle keeps its
-earlier attempts: its first input spent by one of them is SETTLED by that one, not SUPERSEDED, even once the step is
-EXPIRED (which it is only past the last accepted height of every attempt). For such a step, and in every fate
-reorg-settle reads, a spend counts only when the spending transaction's block is the node's block at that height
-(GET /blocks/at): a node's index can still show a spend of the branch that lost.
+is past the last height a node could accept it at (the spec's height plus the spent contract's freshness; never, for
+a transaction that spends no contract) while its first input is unspent and it is not in the mempool. The builder's
+acceptedThroughHeight (only as far as it looked, 20 blocks by default) decides whether to send or rebuild, never a
+fate. A refused rebroadcast is logged and counted; it never decides anything. HELD is a signed lock kept unsent;
+ROLLED-BACK is a step reorg-settle found spent away on the final chain; DROPPED is a held lock whose bytes are never
+sent (never posted, or lost to the dead step); LEFT is a send-held step given up. All four are passed over by run,
+as SETTLED is. A step rebuilt by reorg-settle keeps its earlier attempts: its first input spent by one of them is
+SETTLED by that one, not SUPERSEDED, even once the step is EXPIRED (which it is only past the last accepted height of
+every attempt). For such a step, and in every fate reorg-settle reads, a spend counts only when the spending
+transaction's block is the node's block at that height (GET /blocks/at): a node's index can still show a spend of the
+branch that lost.
 
 Exit codes: 0 done; 1 usage or configuration; 2 stopped at a surprise; 3 waiting (a step that needs more blocks);
 4 crashed (an error the driver did not foresee; logged as CRASH with its type only).
@@ -94,13 +96,14 @@ For a planned reorganisation of the YOLO chain (a second YOLO node cut off, two 
                  post of the held bytes (the first, and every rebroadcast), must show exactly that peersCount and
                  isMining true, or nothing is posted. A DROPPED step is never sent. A send-held of a lock that a later
                  reorg-settle names live with ifHeld "again" must carry both, and come before that reorg-settle; once
-                 the held bytes can no longer be accepted it is LEFT (and the run goes on) instead of stopping.
+                 the alt node's next block is past the held lock's acceptedThroughHeight it is LEFT (and the run goes
+                 on) instead of stopping.
   reorg-settle   [live dead again forkAfter rebuildMargin rebuildFeeFactor ifHeld]      expect checked, yolo, after the
                  rejoin: live (held locks, posted through send-held) must be in the main node's chain; dead (at most
                  one settled lock or release) must be spent away by another transaction and out of the main node's
                  pool (ROLLED-BACK); again (other settled steps, a lock or release that is not held among them, or
                  relay-feed updates <step>.<n>) must be settled again: the same bytes posted again while missing, or,
-                 once the tip is within rebuildMargin (default 10) blocks of the old transaction's last accepted height
+                 once the tip is within rebuildMargin (default 10) blocks of the old transaction's acceptedThroughHeight
                  and its first input is unspent, the step is un-booked and left NEW for run to build afresh at the old
                  fee times rebuildFeeFactor (2 to 10, default 2); the old txid and signed bytes are kept as an earlier
                  attempt (its payer boxes reserved until the step settles or the tip is past its accepted height), and
@@ -320,11 +323,27 @@ def is_hex64(x):
     return isinstance(x, str) and re.fullmatch(HEX64, x) is not None
 
 
+def relay_tip_ids(bs, txid):
+    """The header ids a relay box's R7 (Coll[Byte], the tip's id; at the start, the start header's) can be, read from
+    the end of output 0's bytes: R7 (0e 20, 32 bytes), R8 (a BigInt: 06, its length, its bytes), the transaction id
+    and the index 0. Empty when the bytes do not end so."""
+    if len(bs) < 34 + 3 + 33 or bs[-1] != 0 or bs[-33:-1] != bytes.fromhex(txid):
+        return []
+    end, out = len(bs) - 33, []
+    for n in range(1, 34):
+        i = end - n - 2
+        if i >= 34 and bs[i] == 0x06 and bs[i + 1] == n and bs[i - 34:i - 32] == b"\x0e\x20":
+            out.append(bs[i - 32:i].hex())
+    return out
+
+
 def write_atomic(path, text, mode=0o600):
     tmp = path + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
-        os.write(fd, text.encode())
+        data = memoryview(text.encode())
+        while data:
+            data = data[os.write(fd, data):]
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -656,7 +675,9 @@ class Run:
             os.close(fd)
 
     def ledger_read(self):
-        routes, outflow = {}, 0
+        """OUT and CREDIT lines carry the transaction id last: one (kind, step, id) counts once, at its largest amount
+        (a line written again after a crash). A line with no id (an older ledger) counts each time, as it always did."""
+        routes, outflow, once = {}, 0, {}
         path = os.path.join(self.dir, LEDGER)
         if not os.path.exists(path):
             return routes, outflow
@@ -665,9 +686,12 @@ class Run:
                 x = ln.rstrip("\n").split(" | ")
                 if len(x) >= 3 and x[1] == "REQ":
                     routes[x[2]] = routes.get(x[2], 0) + 1
+                elif len(x) >= 5 and x[1] in ("OUT", "CREDIT") and is_hex64(x[4]):
+                    k = (x[1], x[2], x[4])
+                    once[k] = max(once.get(k, int(x[3])), int(x[3]))
                 elif len(x) >= 4 and x[1] in ("OUT", "CREDIT"):
                     outflow += int(x[3])
-        return routes, outflow
+        return routes, outflow + sum(once.values())
 
     def reconcile(self):
         """The counts and the Ergo outflow in use are the larger of the ledger's and the state's."""
@@ -1436,6 +1460,15 @@ class Run:
             fresh = int(sj["height"]) + max([FRESHNESS.get(l, 0) for l in labels] or [0])
         return through, fresh
 
+    @staticmethod
+    def land_bound(t):
+        """The last height at which a node could still accept t's transaction: its freshnessBound. Every path of every
+        peg contract needs the successor's creation height (the spec's height) within FRESHNESS of HEIGHT, so past it
+        the transaction can never land. None (a transaction of payer boxes only): it never expires by height.
+        acceptedThroughHeight is only as far as the builder looked (its span, default 20 blocks): it may decide whether
+        to send or rebuild, never that a transaction can no longer land."""
+        return t.get("freshnessBound")
+
     def fresh_tip(self, chain, sid, spec):
         """Read the tip again; stop when the spec could no longer be accepted at the next block. Nothing is saved as
         SENDING at this point, so a later run builds the step again."""
@@ -1481,7 +1514,7 @@ class Run:
                   "chain": chain, "parent": sid, "size": signed["ledger"]["sizeBytes"], "cost": signed["ledger"]["cost"], "fee": fee,
                   "outputIds": signed["outputIds"], "acceptedThroughHeight": through, "freshnessBound": fresh, "booked": False, "refusals": 0})
         if chain == "ergo":
-            self.ledger_add("OUT", sub, add)
+            self.ledger_add("OUT", sub, add, signed["txId"])
         self.state["outflow"][chain] += add   # counted from the moment it may reach the chain
         self.save()
         status, j = self.request(chain, "POST", "/transactions", body=signed["tx"], sid=sid, allow=(200, 400))
@@ -1504,12 +1537,10 @@ class Run:
             signed = json.load(f)
         first, txid = t["firstInput"], t["txId"]
         need = int(self.cfg["chains"][chain]["confirmations"])
-        bound = t.get("acceptedThroughHeight")
-        if bound is None:
-            bound = t.get("freshnessBound")
+        bound = self.land_bound(t)
         if t.get("attempts"):
             # expired only past the last accepted height of every attempt (none when one of them has no bound)
-            bounds = [bound] + [x.get("acceptedThroughHeight") if x.get("acceptedThroughHeight") is not None else x.get("freshnessBound") for x in t["attempts"]]
+            bounds = [bound] + [self.land_bound(x) for x in t["attempts"]]
             bound = None if any(b is None for b in bounds) else max(int(b) for b in bounds)
         label = self.node_key(chain, node)[1]
         where = "" if node is None else " on the alt node %s" % node
@@ -1547,7 +1578,7 @@ class Run:
                 if conf >= need:
                     credit = min(int(t.get("outflow", 0)), 0)
                     if credit and chain == "ergo":
-                        self.ledger_add("CREDIT", sub, credit)
+                        self.ledger_add("CREDIT", sub, credit, txid)
                     self.state["outflow"][chain] += credit
                     t.update({"status": "SETTLED", "block": tj["inclusionHeight"], "blockId": tj.get("blockId"), "credited": credit})
                     if earlier:
@@ -1642,7 +1673,7 @@ class Run:
         out = int(att.get("outflow", 0))
         delta = out - counted
         if delta and chain == "ergo":
-            self.ledger_add("CREDIT", sub, delta)
+            self.ledger_add("CREDIT", sub, delta, att["txId"])
         self.state["outflow"][chain] += delta
         for k in self.ATTEMPT_KEYS:
             if k in att and k not in ("credited", "block", "blockId"):
@@ -1682,8 +1713,9 @@ class Run:
         self.settle_by_attempt(chain, sub, earlier[spent], tj, 0)
         return "SETTLED"
 
-    def settle_output(self, chain, sid, sub, i=0):
-        """Output i of a settled transaction, checked on the node: it must be unspent and its bytes hash to its id."""
+    def settle_output(self, chain, sid, sub, i=0, with_bytes=False):
+        """Output i of a settled transaction, checked on the node: it must be unspent and its bytes hash to its id.
+        with_bytes: (its id, its bytes)."""
         t = self.st(sub)
         oid = t["outputIds"][i]
         st, j = self.request(chain, "GET", "/utxo/byIdBinary/" + oid, sid=sid, allow=(200, 404))
@@ -1692,7 +1724,7 @@ class Run:
         bs = j.get("bytes")
         if not isinstance(bs, str) or not re.fullmatch(r"(?:[0-9a-f]{2})+", bs) or blake(bytes.fromhex(bs)).hex() != oid:
             raise Stop("%s: output %s on the node does not hash to its id" % (sub, oid))
-        return oid
+        return (oid, bytes.fromhex(bs)) if with_bytes else oid
 
     def record(self, sid, what):
         t = self.st(sid)
@@ -1878,6 +1910,8 @@ class Run:
                 src = OTHER[ch]
                 h, hid, hb = self.header(src, height=int(p["startHeight"]), sid=sid)
                 hf = self.headers_file(p["role"], [(h, hid, hb)])
+                # kept on the step and booked when it settles: the file keeps older headers at that height on top
+                self.st(sid)["relayStart"] = hid
                 args.update({"relayNft": m, "file": p["file"], "headers": hf, "start": hid})
             return a, args, []
         if a in ("lock", "return"):
@@ -2017,7 +2051,7 @@ class Run:
         sid, ch, a, p = s["id"], s["chain"], s["action"], s.get("params", {})
         t = self.st(sid)
         ids = t["outputIds"]
-        out0 = self.settle_output(ch, sid, sid) if a != "split" else None
+        out0, ob = self.settle_output(ch, sid, sid, with_bytes=True) if a != "split" else (None, None)
         if a == "split":
             for i, o in enumerate(p["outputs"]):
                 if o.get("as"):
@@ -2036,8 +2070,14 @@ class Run:
             self.state["tokens"][role + "Nft"] = {"id": m, "chain": ch, "amount": 1}
             self.unreserve(m)
             if a == "start-relay":
-                with open(os.path.join(self.dir, "headers", role + ".txt")) as f:
-                    start = f.readline().split()[1]
+                start = t.get("relayStart")
+                if start is None:     # sent before the start id was kept on the step
+                    with open(os.path.join(self.dir, "headers", role + ".txt")) as f:
+                        start = f.readline().split()[1]
+                carried = relay_tip_ids(ob, t["txId"])
+                if start not in carried:
+                    raise Stop("%s: the relay box %s carries %s in R7, not the start header %s; the books are not written"
+                               % (sid, out0, " or ".join(carried) or "no start header id", start))
                 self.state["relays"][role] = {"file": p["file"], "kind": "batch" if "batch" in p["file"] else "single", "start": start, "done": [],
                                               "headerFile": os.path.join(self.dir, "headers", role + ".txt"),
                                               "floor": str(self.ref(p["FLOOR"])) if "FLOOR" in p else None}
@@ -2569,9 +2609,7 @@ class Run:
             for att in t.get("attempts", []):
                 if not att.get("reservedByAttempt") or att.get("released"):
                     continue
-                ab = att.get("acceptedThroughHeight")
-                if ab is None:
-                    ab = att.get("freshnessBound")
+                ab = self.land_bound(att)
                 if t.get("status") == "SETTLED" or (ab is not None and tip > int(ab)):
                     self.state["reserved"] = [b for b in self.state["reserved"] if b not in att["reservedByAttempt"]]
                     att["released"] = tip
@@ -2581,9 +2619,7 @@ class Run:
                         ", ".join(att["reservedByAttempt"])))
             if t.get("status") != "DROPPED" or t.get("released") or not t.get("reservedByHold"):
                 continue
-            bound = t.get("acceptedThroughHeight")
-            if bound is None:
-                bound = t.get("freshnessBound")
+            bound = self.land_bound(t)
             if bound is not None and tip > int(bound):
                 self.state["reserved"] = [b for b in self.state["reserved"] if b not in t["reservedByHold"]]
                 t["released"] = tip
@@ -2872,9 +2908,7 @@ class Run:
         if sp is None:
             self.log("%s: held lock %s: its first input %s is unspent on the main node; no decision; %s" % (
                 rsid, live[0], first, "the dead step %s is taken by the again rules meanwhile" % dead[0] if dead else "no dead step"))
-            hb = lt.get("acceptedThroughHeight")
-            if hb is None:
-                hb = lt.get("freshnessBound")
+            hb = self.land_bound(lt)
             hold_until = int(hb) if hb is not None else math.inf
             for x in dead:
                 self.reorg_fate(rsid, ch, "again", x, need, margin, factor, dry, ctx, hold_until)
@@ -2995,7 +3029,7 @@ class Run:
                 steps[x].update({"status": "DROPPED", "droppedIn": sid})
                 self.save()
                 self.log("%s: %s was never posted: DROPPED; its bytes are never sent; its payer box(es) stay reserved until the tip is past %s"
-                         % (sid, x, steps[x].get("acceptedThroughHeight", steps[x].get("freshnessBound"))))
+                         % (sid, x, self.land_bound(steps[x])))
                 self.record(x, "lock DROPPED: never posted, never to be sent")
         # The block each named step had settled in before the reorganisation, kept from the first pass on: a spend by a
         # step's own transaction still in that block (above the fork) is the main node's chain from before, no decision.
